@@ -3,6 +3,7 @@ extends SceneTree
 const GDData = preload("res://scripts/GameData.gd")
 const Sim = preload("res://scripts/Simulation.gd")
 const Tac = preload("res://scripts/TacticalEngine.gd")
+const PortraitCtrl = preload("res://scripts/PortraitControl.gd")
 
 var failures: int = 0
 var passed: int = 0
@@ -62,6 +63,12 @@ func _run_all() -> void:
 	_assert(int(state["year"]) == 1861 and int(state["month"]) == 4, "Starts April 1861")
 	_assert(state["districts"].size() == 22, "22 historical military districts loaded")
 	_assert(state["commanders"].size() == 21, "21 historical Civil War commanders loaded")
+	var all_portraits_ok := true
+	for cid in state["commanders"].keys():
+		if PortraitCtrl.get_portrait_texture(cid) == null:
+			all_portraits_ok = false
+			printerr("    Missing portrait texture for: ", cid)
+	_assert(all_portraits_ok, "All 21 Valkyria Chronicles sepia portraits load cleanly")
 	_assert(state["dispatch_queue"].size() == 1, "Opening Ken Burns dispatch queued")
 
 	# 3. KOEI Monthly District Commands

@@ -837,7 +837,7 @@ func _fill_campaign_tab(body: VBoxContainer, d: Dictionary, is_friendly: bool, f
 			ch.add_theme_constant_override("separation", 10)
 			cp.add_child(ch)
 
-			var portrait: Control = PortraitScript.new(c)
+			var portrait: Control = PortraitScript.new(c, Vector2(74, 98))
 			ch.add_child(portrait)
 
 			var cv := VBoxContainer.new()
@@ -1082,11 +1082,17 @@ func _build_battle_choice_modal() -> void:
 	var att_p := PanelContainer.new()
 	att_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	att_p.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), ThemeLib.COL_UNION if b["attacker_faction"] == "USA" else ThemeLib.COL_CONFED, 2, 12, 2))
+	var ah := HBoxContainer.new()
+	ah.add_theme_constant_override("separation", 10)
+	att_p.add_child(ah)
+	if att_c is Dictionary:
+		ah.add_child(PortraitScript.new(att_c, Vector2(84, 112)))
 	var av := VBoxContainer.new()
-	att_p.add_child(av)
+	av.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ah.add_child(av)
 	av.add_child(_make_label("ATTACKING: " + GDData.get_faction_short(b["attacker_faction"]).to_upper(), 13, ThemeLib.COL_UNION if b["attacker_faction"] == "USA" else ThemeLib.COL_CONFED))
-	av.add_child(_make_label("Commander: " + (("%s %s" % [att_c["rank"], att_c["name"]]) if att_c is Dictionary else "Field Officers"), 12, ThemeLib.COL_INK))
-	av.add_child(_make_label("From: " + String(from["name"]), 12, ThemeLib.COL_INK))
+	av.add_child(_make_label("Commander: " + (("%s %s" % [att_c["rank"], att_c["name"]]) if att_c is Dictionary else "Field Officers"), 12, ThemeLib.COL_INK, true))
+	av.add_child(_make_label("From: " + String(from["name"]), 12, ThemeLib.COL_INK, true))
 	av.add_child(_make_label("Troops: %s (%d batteries)" % [Sim.format_num(Sim.get_total_men(b["attacker_forces"])), int(b["attacker_forces"]["cannons"])], 12, ThemeLib.COL_INK))
 	if int(b["reinforcement_men"]) > 0:
 		av.add_child(_make_label("Flank Relief (Turn 3): +%s men" % Sim.format_num(int(b["reinforcement_men"])), 12, ThemeLib.COL_INK_MUTED))
@@ -1097,10 +1103,16 @@ func _build_battle_choice_modal() -> void:
 	var def_p := PanelContainer.new()
 	def_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	def_p.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), ThemeLib.COL_UNION if b["defender_faction"] == "USA" else ThemeLib.COL_CONFED, 2, 12, 2))
+	var dh := HBoxContainer.new()
+	dh.add_theme_constant_override("separation", 10)
+	def_p.add_child(dh)
+	if def_c is Dictionary:
+		dh.add_child(PortraitScript.new(def_c, Vector2(84, 112)))
 	var dv := VBoxContainer.new()
-	def_p.add_child(dv)
+	dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dh.add_child(dv)
 	dv.add_child(_make_label("DEFENDING: " + GDData.get_faction_short(b["defender_faction"]).to_upper(), 13, ThemeLib.COL_UNION if b["defender_faction"] == "USA" else ThemeLib.COL_CONFED))
-	dv.add_child(_make_label("Commander: " + (("%s %s" % [def_c["rank"], def_c["name"]]) if def_c is Dictionary else "Garrison Officers"), 12, ThemeLib.COL_INK))
+	dv.add_child(_make_label("Commander: " + (("%s %s" % [def_c["rank"], def_c["name"]]) if def_c is Dictionary else "Garrison Officers"), 12, ThemeLib.COL_INK, true))
 	dv.add_child(_make_label("Regulars: %s (%d batteries)" % [Sim.format_num(Sim.get_total_men(b["defender_forces"])), int(b["defender_forces"]["cannons"])], 12, ThemeLib.COL_INK))
 	dv.add_child(_make_label("State Militia: %s" % Sim.format_num(int(b["defender_militia"])), 12, ThemeLib.COL_INK))
 	cols.add_child(def_p)
@@ -1226,6 +1238,32 @@ func _build_tactical_screen() -> void:
 	var svb := VBoxContainer.new()
 	svb.add_theme_constant_override("separation", 8)
 	side.add_child(svb)
+
+	# Commanding Generals Duel Header
+	var att_cmd_t: Variant = tb.get("attacker_commander", null)
+	var def_cmd_t: Variant = tb.get("defender_commander", null)
+	if att_cmd_t is Dictionary or def_cmd_t is Dictionary:
+		svb.add_child(_make_label("FIELD COMMANDERS", 11, ThemeLib.COL_INK_MUTED))
+		var cmd_row := HBoxContainer.new()
+		cmd_row.add_theme_constant_override("separation", 8)
+		svb.add_child(cmd_row)
+		for pair in [[att_cmd_t, tb["battle"]["attacker_faction"]], [def_cmd_t, tb["battle"]["defender_faction"]]]:
+			var c_obj: Variant = pair[0]
+			if c_obj is Dictionary:
+				var cp := PanelContainer.new()
+				cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), ThemeLib.COL_UNION if pair[1] == "USA" else ThemeLib.COL_CONFED, 1, 6, 2))
+				var ch := HBoxContainer.new()
+				ch.add_theme_constant_override("separation", 6)
+				cp.add_child(ch)
+				ch.add_child(PortraitScript.new(c_obj, Vector2(48, 64)))
+				var cv := VBoxContainer.new()
+				cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				ch.add_child(cv)
+				cv.add_child(_make_label(c_obj["short_name"], 12, ThemeLib.COL_INK))
+				cv.add_child(_make_label("TAC %d" % int(c_obj["tactics"]), 10, ThemeLib.COL_INK_MUTED))
+				cv.add_child(_make_label("LDR %d" % int(c_obj["leadership"]), 10, ThemeLib.COL_INK_MUTED))
+				cmd_row.add_child(cp)
 
 	svb.add_child(_make_label("SELECTED REGIMENT", 11, ThemeLib.COL_INK_MUTED))
 	var sel: Variant = Tac.find_unit(tb, tb.get("selected_unit_id", ""))
