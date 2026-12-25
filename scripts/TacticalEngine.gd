@@ -114,11 +114,11 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 		if side == "attacker" else
 		[Vector2i(8, 2), Vector2i(8, 4), Vector2i(8, 5), Vector2i(9, 3), Vector2i(9, 1), Vector2i(9, 6), Vector2i(10, 3), Vector2i(10, 5)]
 	)
-	var slot_idx := 0
+	var slot_state := [0]
 	var take_slot := func() -> Vector2i:
-		while slot_idx < slots.size():
-			var p: Vector2i = slots[slot_idx]
-			slot_idx += 1
+		while slot_state[0] < slots.size():
+			var p: Vector2i = slots[slot_state[0]]
+			slot_state[0] += 1
 			if grid[p.y][p.x]["terrain"] != "river":
 				return p
 		return Vector2i(1, 3) if side == "attacker" else Vector2i(9, 3)

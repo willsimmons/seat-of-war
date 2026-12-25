@@ -120,6 +120,14 @@ func _run_all() -> void:
 
 	var tb := Tac.create_tactical_battle(state, state["pending_battle"])
 	_assert(tb["units"].size() >= 6, "Tactical hex battle generates opposing brigades & batteries")
+	var used_hexes: Dictionary = {}
+	var all_distinct := true
+	for u in tb["units"]:
+		var hk := "%d,%d" % [int(u["col"]), int(u["row"])]
+		if used_hexes.has(hk):
+			all_distinct = false
+		used_hexes[hk] = true
+	_assert(all_distinct, "All deployed tactical brigades occupy distinct battlefield hexes")
 	var first_u: Dictionary = {}
 	for u in tb["units"]:
 		if u["faction"] == "USA" and not u["routed"]:

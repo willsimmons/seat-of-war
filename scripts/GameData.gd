@@ -188,7 +188,7 @@ static func get_region_labels() -> Array:
 		{"text": "M I S S I S S I P P I", "pos": Vector2(514, 522), "size": 10, "sea": false},
 		{"text": "A R K A N S A S", "pos": Vector2(364, 432), "size": 11, "sea": false},
 		{"text": "L O U I S I A N A", "pos": Vector2(436, 634), "size": 10, "sea": false},
-		{"text": "A T L A N T I C   O C E A N", "pos": Vector2(1070, 505), "size": 13, "sea": true},
+		{"text": "A T L A N T I C   O C E A N", "pos": Vector2(1018, 505), "size": 11, "sea": true},
 		{"text": "G U L F   O F   M E X I C O", "pos": Vector2(602, 724), "size": 13, "sea": true},
 	]
 
