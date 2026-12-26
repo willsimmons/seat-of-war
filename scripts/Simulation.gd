@@ -244,6 +244,7 @@ static func create_new_game(player_faction: String, scenario_id: String = "1861_
 		"dispatch_queue": [],
 		"recent_arrows": [],
 		"log": [],
+		"chronicle": [],
 		"fired_events": sc["fired_events"].duplicate(),
 		"naval_strategy": "blockade" if is_usa else "raiders",
 	}
@@ -272,7 +273,55 @@ static func create_new_game(player_faction: String, scenario_id: String = "1861_
 		"%s (%s): You assume supreme command of the %s armies." % [format_date(int(state["year"]), int(state["month"])), sc["title"], GDData.get_faction_short(player_faction)],
 		state["selected_district_id"]
 	)
+	record_chronicle_snapshot(state, "%s — %s" % [sc["title"], sc["usa_headline"] if is_usa else sc["csa_headline"]])
 	return state
+
+static func record_chronicle_snapshot(state: Dictionary, headline: String = "") -> void:
+	if not state.has("chronicle"):
+		state["chronicle"] = []
+	var owners: Dictionary = {}
+	for d in state["districts"].values():
+		owners[d["id"]] = d["owner"]
+	var cur_date := format_date(int(state["year"]), int(state["month"]))
+	var hl := headline
+	if hl == "":
+		if state["log"].size() > 0 and state["log"][0]["date"] == cur_date:
+			hl = state["log"][0]["text"]
+		else:
+			hl = "%s Front — Union holds %d districts, Confederacy %d (Blockade %d%%)." % [get_season(int(state["month"])), count_faction_districts(state, "USA"), count_faction_districts(state, "CSA"), int(state["factions"]["USA"]["blockade_strength"])]
+	state["chronicle"].append({
+		"date": cur_date,
+		"turn": int(state["turn"]),
+		"usa_count": count_faction_districts(state, "USA"),
+		"csa_count": count_faction_districts(state, "CSA"),
+		"blockade": int(state["factions"]["USA"]["blockade_strength"]),
+		"recognition": int(state["factions"]["CSA"]["foreign_recognition"]),
+		"usa_cas": int(state["factions"]["USA"]["total_casualties"]),
+		"csa_cas": int(state["factions"]["CSA"]["total_casualties"]),
+		"headline": hl,
+		"owners": owners,
+	})
+	if state["chronicle"].size() > 64:
+		state["chronicle"].pop_front()
+
+static func validate_naval_raid(state: Dictionary, from_id: String, target_id: String) -> Dictionary:
+	var pf: String = state["player_faction"]
+	if not state["districts"].has(from_id) or not state["districts"].has(target_id):
+		return {"ok": false, "message": "Invalid coastal or river district."}
+	var from_d: Dictionary = state["districts"][from_id]
+	var target_d: Dictionary = state["districts"][target_id]
+	if from_d["owner"] != pf or target_d["owner"] == pf:
+		return {"ok": false, "message": "Ironclad squadrons may only engage adjacent enemy waterways."}
+	if int(from_d["gunboats"]) < 1:
+		return {"ok": false, "message": "Requires at least 1 Ironclad Gunboat stationed in %s." % from_d["name"]}
+	var water_link := false
+	for l in get_adjacent_links(state, from_id):
+		if get_neighbor_id(l, from_id) == target_id and l["type"] in ["sea", "river"]:
+			water_link = true
+			break
+	if not water_link:
+		return {"ok": false, "message": "Target must be connected by a river or coastal sea lane."}
+	return {"ok": true, "message": "Ironclad squadron steamed out for %s!" % target_d["key_city"]}
 
 static func get_weather_for_turn(month: int, biome: String) -> String:
 	var season := get_season(month)
@@ -1414,6 +1463,7 @@ static func advance_calendar_and_economy(state: Dictionary) -> void:
 	refresh_intel(state)
 	refresh_supply_lines(state)
 	_trigger_historical_events(state)
+	record_chronicle_snapshot(state)
 	check_victory_conditions(state)
 
 	if state["phase"] == "strategic" and int(state["month"]) in [1, 4, 7, 10]:

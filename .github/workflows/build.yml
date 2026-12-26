@@ -1,0 +1,42 @@
+name: Godot 4.4 Verify & Release Builds
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  test-and-export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot 4.4 Headless & Export Templates
+        run: |
+          mkdir -p ~/.local/bin ~/.local/share/godot/export_templates/4.4.stable
+          curl -sSL https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip -o godot.zip
+          unzip -q godot.zip && mv Godot_v4.4-stable_linux.x86_64 ~/.local/bin/godot4 && chmod +x ~/.local/bin/godot4
+          rm godot.zip
+
+      - name: Run Automated Headless Verification Suite
+        run: ~/.local/bin/godot4 --headless --path . --script res://tests/run_tests.gd
+
+      - name: Download Export Templates & Build Linux, Windows & Web Artifacts
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          curl -sSL https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_export_templates.tpz -o templates.tpz
+          unzip -q templates.tpz -d tpl_tmp
+          mv tpl_tmp/templates/* ~/.local/share/godot/export_templates/4.4.stable/
+          rm -rf templates.tpz tpl_tmp
+          mkdir -p builds/linux builds/windows builds/web
+          ~/.local/bin/godot4 --headless --path . --export-release "Linux/X11" builds/linux/SeatOfWar.x86_64
+          ~/.local/bin/godot4 --headless --path . --export-release "Windows Desktop" builds/windows/SeatOfWar.exe
+          ~/.local/bin/godot4 --headless --path . --export-release "Web (HTML5)" builds/web/index.html
+
+      - name: Upload Playable Build Artifacts
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: seat-of-war-playable-builds
+          path: builds/

@@ -3,6 +3,7 @@ extends SceneTree
 const GDData = preload("res://scripts/GameData.gd")
 const Sim = preload("res://scripts/Simulation.gd")
 const Tac = preload("res://scripts/TacticalEngine.gd")
+const Naval = preload("res://scripts/NavalEngine.gd")
 const PortraitCtrl = preload("res://scripts/PortraitControl.gd")
 const ThemeHelper = preload("res://scripts/ThemeBuilder.gd")
 
@@ -250,6 +251,46 @@ func _run_all() -> void:
 	_assert(r_pro["ok"] and st_gen["commanders"]["sherman"]["rank"] == "Maj. Gen." and int(st_gen["commanders"]["sherman"]["leadership"]) == ldr_before + 4, "Senate promotes Sherman to Maj. Gen. (+4 LDR)")
 	var r_mv := Sim.reassign_commander(st_gen, "sherman", "washington")
 	_assert(r_mv["ok"] and st_gen["commanders"]["sherman"]["district_id"] == "washington" and st_gen["commanders"]["sherman"]["acted"], "Telegraph rail reassignment moves Sherman to Washington HQ")
+
+	# 12. v0.4 Ironclad River & Harbor Naval Battles (Monitors, Rams, Torpedoes & Naval Cut-In)
+	var st_nav := Sim.create_new_game("USA", "1861_sumter")
+	var r_nv := Sim.validate_naval_raid(st_nav, "washington", "norfolk")
+	_assert(r_nv["ok"], "Validates sea/river ironclad raid (Washington -> Norfolk)")
+	var nb := Naval.create_naval_battle(st_nav, "washington", "norfolk")
+	_assert(nb["ships"].size() >= 6, "Ironclad naval engagement spawns Monitors, Rams, and Harbor Fort Batteries")
+	var first_ship: Dictionary = nb["ships"][0]
+	var w_reach := Naval.get_reachable_water(nb, first_ship)
+	_assert(w_reach.size() > 0, "Ironclad reachable channel hexes computed")
+	var w_pts: PackedStringArray = String(w_reach.keys()[0]).split(",")
+	_assert(Naval.move_ship(nb, first_ship["id"], int(w_pts[0]), int(w_pts[1])), "Union Monitor steams along harbor channel")
+	var r_nord := Naval.activate_naval_order(nb, "USA")
+	_assert(r_nord["ok"] and nb["active_cutin"] is Dictionary, "Admiral Farragut Cut-In Order (Damn the Torpedoes!) activates cleanly")
+	var fort_before: int = int(st_nav["districts"]["norfolk"]["fort_level"])
+	nb["finished"] = true
+	nb["winner"] = "USA"
+	var nav_res := Naval.apply_naval_outcome(st_nav, nb)
+	_assert(nav_res["ok"] and int(st_nav["districts"]["norfolk"]["fort_level"]) == fort_before - 1, "Naval victory breaches enemy harbor fortifications & raises blockade")
+
+	# 13. v0.4 Campaign Chronicle Timeline Snapshots & Replay UI + PeriodAudio v0.4 FX
+	_assert(st_nav["chronicle"].size() >= 1, "Initial Campaign Chronicle snapshot recorded on start")
+	Sim.advance_calendar_and_economy(st_nav)
+	_assert(st_nav["chronicle"].size() >= 2, "Monthly calendar advance appends Campaign Chronicle snapshot")
+	if main_packed != null:
+		var m2 := main_packed.instantiate()
+		root.add_child(m2)
+		_assert(m2.audio_node.has_sound("steam_whistle") and m2.audio_node.has_sound("iron_ram") and m2.audio_node.has_sound("fife_march") and m2.audio_node.has_sound("parlor_banjo"), "PeriodAudio synthesizes v0.4 fife march, parlor banjo, steam whistle & iron ram FX")
+		m2._start_campaign("USA", "1861_sumter")
+		m2._dismiss_dispatch()
+		m2.active_naval = Naval.create_naval_battle(m2.state, "washington", "norfolk")
+		m2._rebuild_ui()
+		_assert(m2._naval_map_view != null, "NavalMapView mounts cleanly over LOC Charleston/Harbor chart")
+		m2.active_naval = {}
+		m2._open_chronicle(false)
+		_assert(m2.chronicle_active and not m2.map_node.chronicle_owners_override.is_empty(), "Ken Burns War Chronicle replay mounts & drives LOC map territory override")
+		m2._close_chronicle()
+		_assert(not m2.chronicle_active and m2.map_node.chronicle_owners_override.is_empty(), "Closing Chronicle restores live Strategic War Room")
+		root.remove_child(m2)
+		m2.free()
 
 	print("=== Summary: %d passed, %d failed ===" % [passed, failures])
 	quit(0 if failures == 0 else 1)

@@ -3,8 +3,10 @@ extends Node2D
 const GDData = preload("res://scripts/GameData.gd")
 const Sim = preload("res://scripts/Simulation.gd")
 const Tac = preload("res://scripts/TacticalEngine.gd")
+const Naval = preload("res://scripts/NavalEngine.gd")
 const EngravedMapScript = preload("res://scripts/EngravedMap.gd")
 const BattleMapScript = preload("res://scripts/BattleMapView.gd")
+const NavalMapScript = preload("res://scripts/NavalMapView.gd")
 const PortraitScript = preload("res://scripts/PortraitControl.gd")
 const ThemeLib = preload("res://scripts/ThemeBuilder.gd")
 const AudioScript = preload("res://scripts/PeriodAudio.gd")
@@ -18,15 +20,22 @@ var state: Dictionary = {}
 var on_title_screen: bool = true
 var selected_scenario_id: String = "1861_sumter"
 var active_tab: String = "campaign" # campaign | quartermaster | generals | log
-var action_mode: String = "none" # none | invade | transfer | raid | scout
+var action_mode: String = "none" # none | invade | transfer | raid | scout | naval
 var active_dispatch: Dictionary = {}
 var active_tactical: Dictionary = {}
+var active_naval: Dictionary = {}
 var gunboat_targeting: bool = false
+var ram_mode: bool = false
+var chronicle_active: bool = false
+var chronicle_index: int = 0
+var chronicle_playing: bool = false
+var chronicle_next_ms: int = 0
 var pending_end_turn_after_battle: bool = false
 var toast_text: String = ""
 var toast_until_ms: int = 0
 
 var _battle_map_view: Control = null
+var _naval_map_view: Control = null
 var _vignette_rect: ColorRect = null
 
 func _ready() -> void:
@@ -73,8 +82,18 @@ void fragment() {
 
 func _process(_delta: float) -> void:
 	if _vignette_rect != null and _vignette_rect.material is ShaderMaterial:
-		var target_v := 0.44 if (not active_dispatch.is_empty() or on_title_screen) else 0.22
+		var target_v := 0.44 if (not active_dispatch.is_empty() or on_title_screen or chronicle_active) else 0.22
 		(_vignette_rect.material as ShaderMaterial).set_shader_parameter("vignette_strength", target_v)
+	if chronicle_active and chronicle_playing and Time.get_ticks_msec() >= chronicle_next_ms:
+		var frames: Array = state.get("chronicle", [])
+		if frames.size() > 1 and chronicle_index < frames.size() - 1:
+			chronicle_index += 1
+			chronicle_next_ms = Time.get_ticks_msec() + 1500
+			_apply_chronicle_frame()
+			_rebuild_ui()
+		else:
+			chronicle_playing = false
+			_rebuild_ui()
 	if toast_text != "" and Time.get_ticks_msec() > toast_until_ms:
 		toast_text = ""
 		_rebuild_ui()
@@ -82,7 +101,9 @@ func _process(_delta: float) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if action_mode != "none":
+			if chronicle_active:
+				_close_chronicle()
+			elif action_mode != "none":
 				action_mode = "none"
 				map_node.action_mode = "none"
 				_rebuild_ui()
@@ -90,6 +111,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				gunboat_targeting = false
 				if _battle_map_view != null:
 					_battle_map_view.gunboat_targeting = false
+				_rebuild_ui()
+			elif ram_mode:
+				ram_mode = false
 				_rebuild_ui()
 		elif (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and not active_dispatch.is_empty():
 			_dismiss_dispatch()
@@ -228,14 +252,65 @@ func _on_district_clicked(district_id: String) -> void:
 		res = Sim.scout_district(state, sel_id, district_id)
 		if res["ok"]:
 			audio_node.play_sound("telegraph")
+	elif action_mode == "naval":
+		res = Sim.validate_naval_raid(state, sel_id, district_id)
+		if res["ok"]:
+			action_mode = "none"
+			map_node.action_mode = "none"
+			ram_mode = false
+			active_naval = Naval.create_naval_battle(state, sel_id, district_id)
+			audio_node.play_sound("steam_whistle")
+			_rebuild_ui()
+			return
 
 	action_mode = "none"
 	map_node.action_mode = "none"
 	map_node.set_state(state)
 	_show_toast(res["message"])
 
+func _open_chronicle(autoplay: bool = true) -> void:
+	var frames: Array = state.get("chronicle", [])
+	if frames.is_empty():
+		Sim.record_chronicle_snapshot(state)
+		frames = state["chronicle"]
+	chronicle_active = true
+	chronicle_index = 0
+	chronicle_playing = autoplay and frames.size() > 1
+	chronicle_next_ms = Time.get_ticks_msec() + 1500
+	map_node.set_sidebar_width(0.0)
+	map_node.reset_view()
+	_apply_chronicle_frame()
+	audio_node.play_sound("parlor_banjo")
+	_rebuild_ui()
+
+func _apply_chronicle_frame() -> void:
+	var frames: Array = state.get("chronicle", [])
+	if chronicle_index >= 0 and chronicle_index < frames.size():
+		map_node.chronicle_owners_override = frames[chronicle_index]["owners"]
+		map_node.queue_redraw()
+
+func _close_chronicle() -> void:
+	chronicle_active = false
+	chronicle_playing = false
+	map_node.chronicle_owners_override = {}
+	map_node.set_sidebar_width(400.0)
+	map_node.reset_view()
+	audio_node.play_sound("telegraph")
+	_rebuild_ui()
+
+func _finish_naval_battle() -> void:
+	if active_naval.is_empty():
+		return
+	Naval.apply_naval_outcome(state, active_naval)
+	active_naval = {}
+	_naval_map_view = null
+	ram_mode = false
+	map_node.set_state(state)
+	_pull_next_dispatch()
+	_rebuild_ui()
+
 func _on_end_month() -> void:
-	audio_node.play_sound("snare")
+	audio_node.play_sound("fife_march")
 	action_mode = "none"
 	map_node.action_mode = "none"
 	var prev_m: int = int(state["month"])
@@ -266,6 +341,7 @@ func _clear_ui() -> void:
 	for child in ui_root.get_children():
 		child.queue_free()
 	_battle_map_view = null
+	_naval_map_view = null
 
 func _make_label(txt: String, size_px: int = 13, col: Color = ThemeLib.COL_INK, wrap: bool = false) -> Label:
 	var l := Label.new()
@@ -283,10 +359,18 @@ func _rebuild_ui() -> void:
 		_build_title_screen()
 		return
 
+	if chronicle_active:
+		_build_chronicle_overlay()
+		return
+
 	# When a Ken Burns documentary dispatch is playing, hide the War Room HUD
 	# so the cinema letterbox frames the full copperplate map cleanly!
 	if not active_dispatch.is_empty():
 		_build_ken_burns_overlay()
+		return
+
+	if not active_naval.is_empty():
+		_build_naval_screen()
 		return
 
 	if not active_tactical.is_empty():
@@ -564,6 +648,12 @@ func _build_strategic_hud() -> void:
 	tour_btn.pressed.connect(_start_ken_burns_tour)
 	thb.add_child(tour_btn)
 
+	var chr_btn := Button.new()
+	chr_btn.text = "Chronicle"
+	ThemeLib.style_button(chr_btn, "dark")
+	chr_btn.pressed.connect(func(): _open_chronicle(true))
+	thb.add_child(chr_btn)
+
 	var save_btn := Button.new()
 	save_btn.text = "Save"
 	ThemeLib.style_button(save_btn, "dark")
@@ -649,7 +739,7 @@ func _build_strategic_hud() -> void:
 		ahb.alignment = BoxContainer.ALIGNMENT_CENTER
 		ahb.add_theme_constant_override("separation", 12)
 		ab.add_child(ahb)
-		var prompt_txt := "INVADE: Click an adjacent enemy district" if action_mode == "invade" else ("TRANSFER: Click an adjacent friendly district" if action_mode == "transfer" else ("PARTISAN RAID: Click an adjacent enemy district" if action_mode == "raid" else "SCOUT: Click an adjacent enemy district ($35k)"))
+		var prompt_txt := "INVADE: Click an adjacent enemy district" if action_mode == "invade" else ("TRANSFER: Click an adjacent friendly district" if action_mode == "transfer" else ("PARTISAN RAID: Click an adjacent enemy district" if action_mode == "raid" else ("IRONCLAD RAID: Click an adjacent enemy river or coastal port" if action_mode == "naval" else "SCOUT: Click an adjacent enemy district ($35k)")))
 		ahb.add_child(_make_label(prompt_txt, 13, ThemeLib.COL_CREAM))
 		var cancel_b := Button.new()
 		cancel_b.text = "Cancel (Esc)"
@@ -894,6 +984,25 @@ func _fill_campaign_tab(body: VBoxContainer, d: Dictionary, is_friendly: bool, f
 			_show_toast(r["message"])
 		)
 		cg.add_child(mil_b)
+
+		var has_water_enemy := false
+		for l in adj_links:
+			if l["type"] in ["sea", "river"] and state["districts"][Sim.get_neighbor_id(l, d["id"])]["owner"] != pf:
+				has_water_enemy = true
+				break
+		if int(d["gunboats"]) > 0 or has_water_enemy:
+			var nav_b := Button.new()
+			nav_b.text = "Ironclad Raid (%d)" % int(d["gunboats"])
+			nav_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nav_b.disabled = int(d["gunboats"]) < 1 or not has_water_enemy
+			ThemeLib.style_button(nav_b, "union")
+			nav_b.pressed.connect(func():
+				audio_node.play_sound("steam_whistle")
+				action_mode = "naval"
+				map_node.action_mode = "naval"
+				_rebuild_ui()
+			)
+			cg.add_child(nav_b)
 
 	# Commanders stationed here (with Procedural Daguerreotype Portraits!)
 	var cmds := Sim.get_district_commanders(state, d["id"], d["owner"])
@@ -1673,6 +1782,17 @@ func _build_gameover_modal() -> void:
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(stats)
 
+	var brow := HBoxContainer.new()
+	brow.alignment = BoxContainer.ALIGNMENT_CENTER
+	brow.add_theme_constant_override("separation", 10)
+	vb.add_child(brow)
+
+	var rep := Button.new()
+	rep.text = "Watch War Chronicle Replay ▶"
+	ThemeLib.style_button(rep, "union")
+	rep.pressed.connect(func(): _open_chronicle(true))
+	brow.add_child(rep)
+
 	var ret := Button.new()
 	ret.text = "Return to Title Plate"
 	ThemeLib.style_button(ret, "brass")
@@ -1681,4 +1801,275 @@ func _build_gameover_modal() -> void:
 		map_node.title_mode = true
 		_rebuild_ui()
 	)
-	vb.add_child(ret)
+	brow.add_child(ret)
+
+func _build_naval_screen() -> void:
+	var nb := active_naval
+	var root_vb := VBoxContainer.new()
+	root_vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root_vb.mouse_filter = Control.MOUSE_FILTER_STOP
+	root_vb.add_theme_constant_override("separation", 0)
+	ui_root.add_child(root_vb)
+
+	# Naval Engagement Top Bar
+	var top := PanelContainer.new()
+	top.custom_minimum_size = Vector2(0, 52)
+	top.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(ThemeLib.COL_MAHOGANY, ThemeLib.COL_BRASS, 2, 8, 0))
+	root_vb.add_child(top)
+	var thb := HBoxContainer.new()
+	thb.add_theme_constant_override("separation", 12)
+	top.add_child(thb)
+	thb.add_child(_make_label("IRONCLAD ACTION — %s" % String(nb["target_city"]).to_upper(), 16, ThemeLib.COL_BRASS_BRIGHT))
+	thb.add_child(_make_label("Turn %d / %d" % [mini(int(nb["turn"]), int(nb["max_turns"])), int(nb["max_turns"])], 13, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label("%s Squadron Turn" % GDData.get_faction_short(nb["active_faction"]), 13, Color(0.65, 0.82, 0.96) if nb["active_faction"] == "USA" else Color(0.95, 0.68, 0.60)))
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	thb.add_child(sp)
+
+	var end_n := Button.new()
+	end_n.text = "End Naval Phase ▶"
+	end_n.disabled = nb["finished"]
+	ThemeLib.style_button(end_n, "brass")
+	end_n.pressed.connect(func():
+		audio_node.play_sound("steam_whistle")
+		ram_mode = false
+		nb["active_cutin"] = null
+		Naval.end_naval_phase(nb)
+		_rebuild_ui()
+	)
+	thb.add_child(end_n)
+
+	var done_n := Button.new()
+	done_n.text = "Return to Seat of War" if nb["finished"] else "Auto-Resolve Action"
+	ThemeLib.style_button(done_n, "dark")
+	done_n.pressed.connect(func():
+		if not nb["finished"]:
+			var safety := 0
+			while not nb["finished"] and safety < 24:
+				safety += 1
+				if nb["active_faction"] == nb["player_faction"]:
+					nb["player_faction"] = "CSA" if nb["player_faction"] == "USA" else "USA"
+					Naval.end_naval_phase(nb)
+					nb["player_faction"] = state["player_faction"]
+				else:
+					Naval.end_naval_phase(nb)
+			if not nb["finished"]:
+				nb["finished"] = true
+				nb["winner"] = nb["defender_faction"]
+			audio_node.play_sound("cannon")
+		_finish_naval_battle()
+	)
+	thb.add_child(done_n)
+
+	# Body: LOC Harbor/River Chart + Right Squadron Ledger
+	var hb := HBoxContainer.new()
+	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 0)
+	root_vb.add_child(hb)
+
+	var nview: Control = NavalMapScript.new()
+	nview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nview.set_naval_battle(nb)
+	nview.water_hex_clicked.connect(_on_naval_hex_clicked)
+	hb.add_child(nview)
+	_naval_map_view = nview
+
+	var side := PanelContainer.new()
+	side.custom_minimum_size = Vector2(360, 0)
+	side.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(ThemeLib.COL_PARCHMENT, ThemeLib.COL_BRASS, 2, 12, 0))
+	hb.add_child(side)
+
+	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 8)
+	side.add_child(svb)
+
+	var pf_n: String = nb["player_faction"]
+	var ord_used: bool = nb["order_used"].get(pf_n, false)
+	var ord_btn := Button.new()
+	ord_btn.text = "★ Naval Order Issued" if ord_used else ("★ Damn the Torpedoes!" if pf_n == "USA" else "★ Hot Shot & Iron Rams!")
+	ord_btn.disabled = ord_used or nb["finished"] or nb["active_faction"] != pf_n
+	ThemeLib.style_button(ord_btn, "brass" if not ord_used else "parchment")
+	ord_btn.pressed.connect(func():
+		var r := Naval.activate_naval_order(nb, pf_n)
+		if r["ok"]:
+			audio_node.play_sound("steam_whistle")
+		_rebuild_ui()
+	)
+	svb.add_child(ord_btn)
+
+	svb.add_child(_make_label("SELECTED IRONCLAD / BATTERY", 10, ThemeLib.COL_INK_MUTED))
+	var sel: Variant = Naval.find_ship(nb, nb.get("selected_ship_id", ""))
+	if sel is Dictionary and not sel["sunk"]:
+		svb.add_child(_make_label("%s (%s)" % [sel["name"], String(sel["ship_class"]).to_upper()], 14, ThemeLib.COL_INK))
+		svb.add_child(_make_label("Hull: %d/%d  ·  Armor: %d  ·  Guns: %d (Rng %d)" % [int(sel["hp"]), int(sel["max_hp"]), int(sel["armor"]), int(sel["firepower"]), int(sel["range"])], 12, ThemeLib.COL_INK))
+		svb.add_child(_make_label("Steam: %s  ·  Broadsides: %s" % [("Steamed" if sel["moved"] else "Full Steam"), ("Fired" if sel["acted"] else "Loaded")], 11, ThemeLib.COL_INK_MUTED))
+		if sel["faction"] == pf_n and not sel["is_fort"] and not sel["acted"] and not nb["finished"]:
+			var ram_b := Button.new()
+			ram_b.text = "Cancel Iron Ram (Click Adjacent Ship)" if ram_mode else "Iron Prow Ram (Adjacent Enemy)"
+			ThemeLib.style_button(ram_b, "crimson" if ram_mode else "parchment")
+			ram_b.pressed.connect(func():
+				ram_mode = not ram_mode
+				_rebuild_ui()
+			)
+			svb.add_child(ram_b)
+	else:
+		svb.add_child(_make_label("Click a friendly ironclad to steam through blue hexes or shell red-ringed enemy vessels & water batteries.", 12, ThemeLib.COL_INK_MUTED, true))
+
+	if nb["finished"]:
+		var win_b := Button.new()
+		win_b.text = "Conclude Action (%s Victory) ▶" % GDData.get_faction_short(nb["winner"])
+		ThemeLib.style_button(win_b, "brass")
+		win_b.pressed.connect(_finish_naval_battle)
+		svb.add_child(win_b)
+
+	svb.add_child(_make_label("SQUADRON SIGNAL LOG", 10, ThemeLib.COL_INK_MUTED))
+	var lscroll := ScrollContainer.new()
+	lscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	svb.add_child(lscroll)
+	var lvb := VBoxContainer.new()
+	lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lvb.add_theme_constant_override("separation", 4)
+	lscroll.add_child(lvb)
+	for i in range(mini(14, nb["log"].size())):
+		var lp := PanelContainer.new()
+		lp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), Color(0.75, 0.66, 0.50), 1, 5, 2))
+		lp.add_child(_make_label(nb["log"][i], 11, ThemeLib.COL_INK, true))
+		lvb.add_child(lp)
+
+	if nb.get("active_cutin", null) is Dictionary:
+		_build_commander_cutin_overlay(nb)
+
+func _on_naval_hex_clicked(col: int, row: int) -> void:
+	var nb := active_naval
+	if nb.is_empty() or nb["finished"] or nb["active_faction"] != nb["player_faction"]:
+		return
+	var clicked: Variant = Naval.get_ship_at(nb, col, row)
+	if clicked is Dictionary and clicked["faction"] == nb["player_faction"]:
+		audio_node.play_sound("telegraph")
+		nb["selected_ship_id"] = clicked["id"]
+		ram_mode = false
+		_rebuild_ui()
+		return
+	var sel: Variant = Naval.find_ship(nb, nb.get("selected_ship_id", ""))
+	if not (sel is Dictionary) or sel["sunk"] or sel["faction"] != nb["player_faction"]:
+		return
+	if clicked is Dictionary and clicked["faction"] != nb["player_faction"]:
+		if Naval.fire_broadside(nb, sel["id"], clicked["id"], ram_mode):
+			audio_node.play_sound("iron_ram" if ram_mode else "cannon")
+			ram_mode = false
+			_rebuild_ui()
+		return
+	if clicked == null and Naval.move_ship(nb, sel["id"], col, row):
+		audio_node.play_sound("steam_whistle")
+		ram_mode = false
+		_rebuild_ui()
+
+func _build_chronicle_overlay() -> void:
+	var frames: Array = state.get("chronicle", [])
+	if frames.is_empty():
+		_close_chronicle()
+		return
+	chronicle_index = clampi(chronicle_index, 0, frames.size() - 1)
+	var fr: Dictionary = frames[chronicle_index]
+
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 0)
+	ui_root.add_child(vb)
+
+	# Top Cinema Letterbox Bar
+	var top := PanelContainer.new()
+	top.custom_minimum_size = Vector2(0, 52)
+	top.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.06, 0.04, 0.025, 0.94), ThemeLib.COL_BRASS, 1, 12, 0))
+	vb.add_child(top)
+	var thb := HBoxContainer.new()
+	thb.add_theme_constant_override("separation", 14)
+	top.add_child(thb)
+	thb.add_child(_make_label("KEN BURNS WAR CHRONICLE · ANIMATED CAMPAIGN TIMELINE", 12, ThemeLib.COL_BRASS_BRIGHT))
+	thb.add_child(_make_label("Entry %d / %d" % [chronicle_index + 1, frames.size()], 12, ThemeLib.COL_CREAM))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	thb.add_child(sp)
+	thb.add_child(_make_label(String(fr["date"]).to_upper(), 15, ThemeLib.COL_BRASS_BRIGHT))
+	var close_b := Button.new()
+	close_b.text = "Close Chronicle ✕"
+	ThemeLib.style_button(close_b, "dark")
+	close_b.pressed.connect(_close_chronicle)
+	thb.add_child(close_b)
+
+	# Transparent map stage
+	var mid := Control.new()
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(mid)
+
+	# Bottom Documentary Timeline Control Deck
+	var bot := PanelContainer.new()
+	bot.custom_minimum_size = Vector2(0, 118)
+	bot.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.08, 0.055, 0.035, 0.96), ThemeLib.COL_BRASS, 2, 14, 0))
+	vb.add_child(bot)
+
+	var bvb := VBoxContainer.new()
+	bvb.add_theme_constant_override("separation", 8)
+	bot.add_child(bvb)
+
+	var headline_l := _make_label("%s — %s" % [fr["date"], fr["headline"]], 15, ThemeLib.COL_CREAM, true)
+	headline_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bvb.add_child(headline_l)
+
+	var metrics := _make_label("Union: %d Districts (Cas. %s)   ·   Confederacy: %d Districts (Cas. %s)   ·   Blockade: %d%%   ·   Recognition: %d%%" % [
+		int(fr["usa_count"]), Sim.format_num(int(fr["usa_cas"])),
+		int(fr["csa_count"]), Sim.format_num(int(fr["csa_cas"])),
+		int(fr["blockade"]), int(fr["recognition"])
+	], 12, ThemeLib.COL_BRASS_BRIGHT)
+	metrics.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bvb.add_child(metrics)
+
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ctrl_row.add_theme_constant_override("separation", 10)
+	bvb.add_child(ctrl_row)
+
+	var prev_b := Button.new()
+	prev_b.text = "◀ Previous Month"
+	prev_b.disabled = chronicle_index <= 0
+	ThemeLib.style_button(prev_b, "dark")
+	prev_b.pressed.connect(func():
+		chronicle_playing = false
+		chronicle_index = maxi(0, chronicle_index - 1)
+		_apply_chronicle_frame()
+		audio_node.play_sound("telegraph")
+		_rebuild_ui()
+	)
+	ctrl_row.add_child(prev_b)
+
+	var play_b := Button.new()
+	play_b.text = "❚❚ Pause Timeline" if chronicle_playing else "▶ Play Chronicle"
+	ThemeLib.style_button(play_b, "brass")
+	play_b.pressed.connect(func():
+		if not chronicle_playing and chronicle_index >= frames.size() - 1:
+			chronicle_index = 0
+			_apply_chronicle_frame()
+		chronicle_playing = not chronicle_playing
+		chronicle_next_ms = Time.get_ticks_msec() + 1400
+		audio_node.play_sound("parlor_banjo")
+		_rebuild_ui()
+	)
+	ctrl_row.add_child(play_b)
+
+	var next_b := Button.new()
+	next_b.text = "Next Month ▶"
+	next_b.disabled = chronicle_index >= frames.size() - 1
+	ThemeLib.style_button(next_b, "dark")
+	next_b.pressed.connect(func():
+		chronicle_playing = false
+		chronicle_index = mini(frames.size() - 1, chronicle_index + 1)
+		_apply_chronicle_frame()
+		audio_node.play_sound("telegraph")
+		_rebuild_ui()
+	)
+	ctrl_row.add_child(next_b)
+

@@ -14,7 +14,8 @@ const ThemeHelper = preload("res://scripts/ThemeBuilder.gd")
 const LOC_THEATER_PATH := "res://assets/maps/seat_of_war_theater.jpg"
 
 var game_state: Dictionary = {}
-var action_mode: String = "none" # none | invade | transfer | raid | scout
+var action_mode: String = "none" # none | invade | transfer | raid | scout | naval
+var chronicle_owners_override: Dictionary = {}
 var hovered_district_id: String = ""
 var highlight_district_ids: Array = []
 var ken_burns_active: bool = false
@@ -260,13 +261,14 @@ func _draw() -> void:
 	else:
 		_draw_vector_copperplate_base()
 
-	# Hand-tinted watercolor political washes (calibrated to territory ownership)
+	# Hand-tinted watercolor political washes (calibrated to territory ownership or Chronicle Replay frame)
 	if game_state.has("districts"):
 		for d in game_state["districts"].values():
 			var pos := Vector2(float(d["x"]), float(d["y"]))
 			var alpha_outer: float = 0.14 if archival else 0.11
 			var alpha_inner: float = 0.20 if archival else 0.17
-			var col := Color(0.12, 0.30, 0.52) if d["owner"] == "USA" else Color(0.62, 0.21, 0.16)
+			var eff_owner: String = chronicle_owners_override.get(d["id"], d["owner"])
+			var col := Color(0.12, 0.30, 0.52) if eff_owner == "USA" else Color(0.62, 0.21, 0.16)
 			draw_circle(pos, 56.0, Color(col.r, col.g, col.b, alpha_outer))
 			draw_circle(pos, 34.0, Color(col.r, col.g, col.b, alpha_inner))
 
@@ -460,14 +462,17 @@ func _draw_district_markers(t_sec: float, _archival: bool) -> void:
 			var nb: Dictionary = game_state["districts"][nb_id]
 			if action_mode == "transfer" and nb["owner"] == pf:
 				valid_targets[nb_id] = true
-			elif action_mode != "transfer" and nb["owner"] != pf:
+			elif action_mode == "naval" and nb["owner"] != pf and l["type"] in ["sea", "river"]:
+				valid_targets[nb_id] = true
+			elif action_mode in ["invade", "raid", "scout"] and nb["owner"] != pf:
 				valid_targets[nb_id] = true
 
 	var zoom_now: float = camera.zoom.x if camera != null else 1.0
 	var pulse := 0.5 + 0.5 * sin(t_sec * 5.0)
 	for d in game_state["districts"].values():
 		var pos := Vector2(float(d["x"]), float(d["y"]))
-		var is_usa: bool = d["owner"] == "USA"
+		var eff_owner: String = chronicle_owners_override.get(d["id"], d["owner"])
+		var is_usa: bool = eff_owner == "USA"
 		var primary := Color(0.118, 0.294, 0.498) if is_usa else Color(0.580, 0.176, 0.137)
 		var accent := Color(0.84, 0.90, 0.97) if is_usa else Color(0.97, 0.88, 0.83)
 		var is_sel: bool = d["id"] == sel_id
