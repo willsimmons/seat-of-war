@@ -2,7 +2,7 @@
 
 > **High Concept:** *KOEI's Liberty or Death* reborn for the American Civil War — pairing deep grand-strategic logistics, political survival before Congress, and tactical hex battles with **Library of Congress copperplate cartography**, **Ken Burns documentary camera choreography**, and **sepia-toned *Valkyria Chronicles* sketchbook portraits**.
 >
-> **Engine:** Godot 4.4+ (GDScript 2.0, `GL Compatibility`) · **Repository:** `willsimmons/seat-of-war` · **Status:** Playable v0.2 Complete (50 Districts, 7 Real LOC Maps, 23 Sepia Portraits, Multi-Day Tactical Battles)
+> **Engine:** Godot 4.4+ (GDScript 2.0, `GL Compatibility`) · **Repository:** `willsimmons/seat-of-war` · **Status:** Playable v0.3 Complete (4 Historical Scenarios, 50 Districts, BFS Supply Lines, Generals Roster, 7 Real LOC Maps, 23 Sepia Portraits, Multi-Day Tactical Battles)
 
 ---
 

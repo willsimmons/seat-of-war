@@ -16,7 +16,8 @@ var ui_root: Control
 
 var state: Dictionary = {}
 var on_title_screen: bool = true
-var active_tab: String = "campaign" # campaign | quartermaster | log
+var selected_scenario_id: String = "1861_sumter"
+var active_tab: String = "campaign" # campaign | quartermaster | generals | log
 var action_mode: String = "none" # none | invade | transfer | raid | scout
 var active_dispatch: Dictionary = {}
 var active_tactical: Dictionary = {}
@@ -98,9 +99,11 @@ func _show_toast(msg: String) -> void:
 	toast_until_ms = Time.get_ticks_msec() + 3400
 	_rebuild_ui()
 
-func _start_campaign(faction: String) -> void:
+func _start_campaign(faction: String, scenario_id: String = "") -> void:
 	audio_node.play_sound("fiddle")
-	state = Sim.create_new_game(faction)
+	var sc_id := scenario_id if scenario_id != "" else selected_scenario_id
+	selected_scenario_id = sc_id
+	state = Sim.create_new_game(faction, sc_id)
 	on_title_screen = false
 	map_node.title_mode = false
 	action_mode = "none"
@@ -310,12 +313,12 @@ func _build_title_screen() -> void:
 	ui_root.add_child(center)
 
 	var plaque := PanelContainer.new()
-	plaque.custom_minimum_size = Vector2(680, 0)
-	plaque.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.95, 0.90, 0.78, 0.97), Color(0.22, 0.14, 0.08), 3, 30, 3))
+	plaque.custom_minimum_size = Vector2(730, 0)
+	plaque.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.95, 0.90, 0.78, 0.97), Color(0.22, 0.14, 0.08), 3, 28, 3))
 	center.add_child(plaque)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 9)
 	plaque.add_child(vb)
 
 	var eye := _make_label("A HISTORICAL GRAND STRATEGY & TACTICAL SIMULATION", 11, ThemeLib.COL_INK_MUTED)
@@ -331,15 +334,43 @@ func _build_title_screen() -> void:
 	vb.add_child(years)
 
 	var desc := _make_label(
-		"Command the armies, railroads, river flotillas, and War Department of a divided republic. Answer to Congress each quarter, appoint or delegate historic generals, manage fluctuating blockade markets, and direct brigades across topographical battlefields.",
+		"Command the armies, railroads, river flotillas, and War Department of a divided republic. Answer to Congress each quarter, maintain rail supply corridors, and lead multi-day battles across Library of Congress maps.",
 		13, ThemeLib.COL_INK, true
 	)
 	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(desc)
 
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 6)
-	vb.add_child(spacer)
+	# Historical Campaign Start Date Selector (4 Eras)
+	var sc_lbl := _make_label("SELECT CAMPAIGN START DATE", 10, ThemeLib.COL_INK_MUTED)
+	sc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(sc_lbl)
+
+	var sc_row := HBoxContainer.new()
+	sc_row.add_theme_constant_override("separation", 6)
+	vb.add_child(sc_row)
+	var active_sc := GDData.get_scenario_by_id(selected_scenario_id)
+	for sc in GDData.get_scenarios():
+		var sb := Button.new()
+		sb.text = sc["title"]
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var is_cur: bool = sc["id"] == selected_scenario_id
+		ThemeLib.style_button(sb, "brass" if is_cur else "parchment")
+		var sid: String = sc["id"]
+		sb.pressed.connect(func():
+			audio_node.play_sound("telegraph")
+			selected_scenario_id = sid
+			state = Sim.create_new_game("USA", sid)
+			map_node.set_state(state)
+			_rebuild_ui()
+		)
+		sc_row.add_child(sb)
+
+	var sc_box := PanelContainer.new()
+	sc_box.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), Color(0.68, 0.56, 0.36), 1, 8, 2))
+	var sc_txt := _make_label("%s — %s" % [active_sc["date_short"], active_sc["summary"]], 12, ThemeLib.COL_INK, true)
+	sc_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_box.add_child(sc_txt)
+	vb.add_child(sc_box)
 
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 14)
@@ -347,18 +378,18 @@ func _build_title_screen() -> void:
 
 	var usa_btn := Button.new()
 	usa_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	usa_btn.custom_minimum_size = Vector2(0, 96)
+	usa_btn.custom_minimum_size = Vector2(0, 92)
 	usa_btn.text = "UNITED STATES (UNION)\nSuperior industry, rails & Anaconda blockade.\nSplit the Mississippi and carry Richmond."
 	ThemeLib.style_button(usa_btn, "union")
-	usa_btn.pressed.connect(func(): _start_campaign("USA"))
+	usa_btn.pressed.connect(func(): _start_campaign("USA", selected_scenario_id))
 	hb.add_child(usa_btn)
 
 	var csa_btn := Button.new()
 	csa_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	csa_btn.custom_minimum_size = Vector2(0, 96)
+	csa_btn.custom_minimum_size = Vector2(0, 92)
 	csa_btn.text = "CONFEDERATE STATES\nBrilliant field generals & interior lines.\nHold Virginia & Vicksburg to win recognition."
 	ThemeLib.style_button(csa_btn, "crimson")
-	csa_btn.pressed.connect(func(): _start_campaign("CSA"))
+	csa_btn.pressed.connect(func(): _start_campaign("CSA", selected_scenario_id))
 	hb.add_child(csa_btn)
 
 	var saves := Sim.list_save_slots()
@@ -375,7 +406,7 @@ func _build_title_screen() -> void:
 			sb.pressed.connect(func(): _resume_campaign(slot_name))
 			save_row.add_child(sb)
 
-	var foot := _make_label("Godot 4 Native Edition · Library of Congress 1861 Cartography · 50 Districts · Multi-Day Battles", 11, ThemeLib.COL_INK_MUTED)
+	var foot := _make_label("Godot 4 Native Edition · Library of Congress 1861 Cartography · 50 Districts · 4 Scenarios · Multi-Day Battles", 11, ThemeLib.COL_INK_MUTED)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(foot)
 
@@ -578,7 +609,7 @@ func _build_strategic_hud() -> void:
 	legend.position = Vector2(12, 12)
 	legend.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.95, 0.90, 0.79, 0.92), Color(0.43, 0.33, 0.20), 1, 6, 2))
 	map_overlay.add_child(legend)
-	legend.add_child(_make_label("■ Union   ■ Confederacy   ━╋━ Rail   ┄ River/Sea   ★ Capital/Fort", 11, ThemeLib.COL_INK))
+	legend.add_child(_make_label("■ Union   ■ CSA   ★ Capital   ◆ Depot   ! Cut Off   ━╋━ Rail", 11, ThemeLib.COL_INK))
 
 	# Bottom-left Zoom Controls
 	var zoom_row := HBoxContainer.new()
@@ -672,8 +703,10 @@ func _build_war_ledger(parent: Control, d: Dictionary) -> void:
 	tag_bg.add_child(tag)
 	hdr.add_child(tag_bg)
 
-	var sub_txt := "%s · %s Theater%s%s" % [d["key_city"], d["theater"], (" · ★ CAPITAL" if d["is_capital"] else ""), (" · X RAIL CUT" if d["rail_damaged"] else "")]
-	vb.add_child(_make_label(sub_txt, 12, ThemeLib.COL_INK_MUTED))
+	var in_sup: bool = d.get("in_supply", true)
+	var depot_tag := " · ◆ DEPOT" if d.get("is_depot", false) else ""
+	var sub_txt := "%s · %s Theater%s%s%s" % [d["key_city"], d["theater"], (" · ★ CAPITAL" if d["is_capital"] else depot_tag), (" · X RAIL CUT" if d["rail_damaged"] else ""), ("" if in_sup else " · ! CUT OFF")]
+	vb.add_child(_make_label(sub_txt, 12, ThemeLib.COL_CONFED if not in_sup else ThemeLib.COL_INK_MUTED))
 
 	# Metrics Grid
 	var m_grid := GridContainer.new()
@@ -683,7 +716,7 @@ func _build_war_ledger(parent: Control, d: Dictionary) -> void:
 	for pair in [
 		["FORT", "Lvl %d" % int(d["fort_level"])],
 		["SUPPORT", ("%d%%" % int(d["support"])) if full_intel else "?"],
-		["SUPPLIES", str(int(d["supplies"])) if full_intel else "?"],
+		["SUPPLIES", (str(int(d["supplies"])) + ("" if in_sup else "!")) if full_intel else "?"],
 		["MARKET", "%d%%" % int(d["market_price"])],
 	]:
 		var cell := PanelContainer.new()
@@ -692,18 +725,18 @@ func _build_war_ledger(parent: Control, d: Dictionary) -> void:
 		var cv := VBoxContainer.new()
 		var k_l := _make_label(pair[0], 9, ThemeLib.COL_INK_MUTED)
 		k_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var v_l := _make_label(pair[1], 13, ThemeLib.COL_INK)
+		var v_l := _make_label(pair[1], 13, ThemeLib.COL_CONFED if (pair[0] == "SUPPLIES" and not in_sup) else ThemeLib.COL_INK)
 		v_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cv.add_child(k_l)
 		cv.add_child(v_l)
 		cell.add_child(cv)
 		m_grid.add_child(cell)
 
-	# Tabs
+	# Tabs (Campaign | Supply | Generals | Log)
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 4)
 	vb.add_child(tab_row)
-	for tpair in [["campaign", "Campaign"], ["quartermaster", "Quartermaster"], ["log", "War Log (%d)" % state["log"].size()]]:
+	for tpair in [["campaign", "Campaign"], ["quartermaster", "Supply"], ["generals", "Generals"], ["log", "Log (%d)" % state["log"].size()]]:
 		var tb := Button.new()
 		tb.text = tpair[1]
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -730,6 +763,8 @@ func _build_war_ledger(parent: Control, d: Dictionary) -> void:
 		_fill_campaign_tab(body, d, is_friendly, full_intel)
 	elif active_tab == "quartermaster":
 		_fill_quartermaster_tab(body, d, is_friendly)
+	elif active_tab == "generals":
+		_fill_generals_tab(body, d)
 	else:
 		_fill_log_tab(body)
 
@@ -996,6 +1031,92 @@ func _fill_quartermaster_tab(body: VBoxContainer, d: Dictionary, is_friendly: bo
 		_show_toast(r["message"])
 	)
 	og.add_child(rep_b)
+
+func _fill_generals_tab(body: VBoxContainer, sel_d: Dictionary) -> void:
+	var pf: String = state["player_faction"]
+	var friendly_sel: bool = sel_d["owner"] == pf
+	var roster: Array = []
+	for c in state["commanders"].values():
+		if c["faction"] == pf:
+			roster.append(c)
+	roster.sort_custom(func(a, b):
+		if int(a["rank_level"]) != int(b["rank_level"]):
+			return int(a["rank_level"]) > int(b["rank_level"])
+		return int(a["leadership"]) > int(b["leadership"])
+	)
+
+	body.add_child(_make_label("WAR DEPARTMENT GENERAL STAFF (%d OFFICERS)" % roster.size(), 11, ThemeLib.COL_INK_MUTED))
+	if friendly_sel:
+		body.add_child(_make_label("Selected HQ: %s — dispatch any unacted officer here by rail ($25k) or promote ($120k)." % sel_d["key_city"], 11, ThemeLib.COL_INK_MUTED, true))
+
+	for c in roster:
+		var loc_d: Dictionary = state["districts"][c["district_id"]]
+		var cp := PanelContainer.new()
+		cp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), Color(0.66, 0.56, 0.38), 1, 7, 2))
+		var ch := HBoxContainer.new()
+		ch.add_theme_constant_override("separation", 8)
+		cp.add_child(ch)
+
+		ch.add_child(PortraitScript.new(c, Vector2(56, 74)))
+
+		var cv := VBoxContainer.new()
+		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.add_theme_constant_override("separation", 2)
+		ch.add_child(cv)
+
+		var status_s := " (ACTED)" if c["acted"] else (" [AI]" if c["autonomous"] else "")
+		cv.add_child(_make_label("%s %s%s" % [c["rank"], c["name"], status_s], 12, ThemeLib.COL_INK))
+		cv.add_child(_make_label("HQ: %s · %s" % [loc_d["key_city"], c["specialty"]], 11, ThemeLib.COL_INK_MUTED))
+		cv.add_child(_make_label("LDR %d  TAC %d  LOG %d  POL %d" % [int(c["leadership"]), int(c["tactics"]), int(c["logistics"]), int(c["politics"])], 10, ThemeLib.COL_INK))
+		if String(c.get("trait_name", "")) != "":
+			cv.add_child(_make_label("★ %s" % c["trait_name"], 10, ThemeLib.COL_CONFED))
+
+		var act_row := HBoxContainer.new()
+		act_row.add_theme_constant_override("separation", 4)
+		cv.add_child(act_row)
+
+		var loc_b := Button.new()
+		loc_b.text = "Locate"
+		ThemeLib.style_button(loc_b, "parchment")
+		var c_did: String = c["district_id"]
+		loc_b.pressed.connect(func():
+			audio_node.play_sound("telegraph")
+			state["selected_district_id"] = c_did
+			map_node.focus_district(c_did, 1.32)
+			_rebuild_ui()
+		)
+		act_row.add_child(loc_b)
+
+		if friendly_sel and c["district_id"] != sel_d["id"]:
+			var mv_b := Button.new()
+			mv_b.text = "To HQ ($25k)"
+			mv_b.disabled = c["acted"] or not sel_d.get("in_supply", true)
+			ThemeLib.style_button(mv_b, "union")
+			var cid_m: String = c["id"]
+			var dst_id: String = sel_d["id"]
+			mv_b.pressed.connect(func():
+				var r := Sim.reassign_commander(state, cid_m, dst_id)
+				if r["ok"]:
+					audio_node.play_sound("telegraph")
+					map_node.set_state(state)
+				_show_toast(r["message"])
+			)
+			act_row.add_child(mv_b)
+
+		if int(c["rank_level"]) < 4:
+			var pr_b := Button.new()
+			pr_b.text = "Promote ($120k)"
+			ThemeLib.style_button(pr_b, "brass")
+			var cid_p: String = c["id"]
+			pr_b.pressed.connect(func():
+				var r := Sim.promote_commander(state, cid_p)
+				if r["ok"]:
+					audio_node.play_sound("bugle")
+				_show_toast(r["message"])
+			)
+			act_row.add_child(pr_b)
+
+		body.add_child(cp)
 
 func _fill_log_tab(body: VBoxContainer) -> void:
 	body.add_child(_make_label("WAR DEPARTMENT TELEGRAPH LEDGER", 11, ThemeLib.COL_INK_MUTED))

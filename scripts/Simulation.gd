@@ -109,26 +109,116 @@ static func refresh_intel(state: Dictionary) -> void:
 					break
 			d["intel_level"] = 1 if adj_friendly else 0
 
-static func create_new_game(player_faction: String) -> Dictionary:
+static func refresh_supply_lines(state: Dictionary) -> void:
+	var blockade: int = int(state["factions"]["USA"]["blockade_strength"])
+	for fac in ["USA", "CSA"]:
+		var visited: Dictionary = {}
+		var queue: Array = []
+		for depot_id in GDData.SUPPLY_DEPOTS[fac]:
+			if state["districts"].has(depot_id) and state["districts"][depot_id]["owner"] == fac:
+				visited[depot_id] = true
+				queue.append(depot_id)
+		# Fallback: if all historic depots fell, the faction's highest-industry held district acts as field depot
+		if queue.is_empty():
+			var best_id := ""
+			var best_ind := -1
+			for d in state["districts"].values():
+				if d["owner"] == fac and int(d["industry"]) > best_ind:
+					best_ind = int(d["industry"])
+					best_id = d["id"]
+			if best_id != "":
+				visited[best_id] = true
+				queue.append(best_id)
+
+		while queue.size() > 0:
+			var cur_id: String = queue.pop_front()
+			var cur_d: Dictionary = state["districts"][cur_id]
+			for link in get_adjacent_links(state, cur_id):
+				var nb_id := get_neighbor_id(link, cur_id)
+				if visited.has(nb_id) or not state["districts"].has(nb_id):
+					continue
+				var nb_d: Dictionary = state["districts"][nb_id]
+				if nb_d["owner"] != fac:
+					continue
+				var ltype: String = link["type"]
+				if ltype == "rail" and (cur_d["rail_damaged"] or nb_d["rail_damaged"]):
+					continue
+				if ltype == "sea":
+					if fac == "CSA" and blockade >= 65:
+						continue
+					if fac == "USA" and int(cur_d["gunboats"]) <= 0 and int(nb_d["gunboats"]) <= 0 and blockade < 30:
+						continue
+				visited[nb_id] = true
+				queue.append(nb_id)
+
+		for d in state["districts"].values():
+			if d["owner"] == fac:
+				d["in_supply"] = visited.has(d["id"])
+
+static func create_new_game(player_faction: String, scenario_id: String = "1861_sumter") -> Dictionary:
+	var sc := GDData.get_scenario_by_id(scenario_id)
+	var districts := GDData.create_initial_districts()
+	var commanders := GDData.create_initial_commanders()
+	var is_usa := player_faction == "USA"
+
+	# Apply historical scenario front-line territory shifts
+	for did in sc["usa_districts"]:
+		if districts.has(did):
+			districts[did]["owner"] = "USA"
+			districts[did]["support"] = maxi(52, int(districts[did]["support"]) - 12)
+			districts[did]["forces"]["training"] = clampi(int(districts[did]["forces"]["training"]) + 6, 40, 95)
+	for did in sc["csa_districts"]:
+		if districts.has(did):
+			districts[did]["owner"] = "CSA"
+			districts[did]["support"] = 45
+			districts[did]["forces"]["infantry"] = maxi(9600, int(districts[did]["forces"]["infantry"]))
+			districts[did]["forces"]["cavalry"] = maxi(2100, int(districts[did]["forces"]["cavalry"]))
+			districts[did]["forces"]["artillery"] = maxi(1800, int(districts[did]["forces"]["artillery"]))
+			districts[did]["forces"]["cannons"] = maxi(8, int(districts[did]["forces"]["cannons"]))
+			districts[did]["forces"]["training"] = 82
+			districts[did]["forces"]["morale"] = 88
+
+	# Apply historical commander positions & 1864 promotions
+	var cmd_moves: Dictionary = sc["commander_moves"]
+	for cid in cmd_moves.keys():
+		if commanders.has(cid) and districts.has(cmd_moves[cid]):
+			commanders[cid]["district_id"] = cmd_moves[cid]
+	if sc["id"] == "1864_overland":
+		if commanders.has("grant"):
+			commanders["grant"]["rank"] = "Lt. Gen."
+			commanders["grant"]["rank_level"] = 4
+		if commanders.has("sherman"):
+			commanders["sherman"]["rank"] = "Maj. Gen."
+			commanders["sherman"]["rank_level"] = 3
+		if districts.has("washington"):
+			districts["washington"]["forces"]["infantry"] = 18500
+		if districts.has("chattanooga"):
+			districts["chattanooga"]["forces"]["infantry"] = 16500
+		if districts.has("atlanta"):
+			districts["atlanta"]["forces"]["infantry"] = 14000
+			districts["atlanta"]["fort_level"] = 3
+
 	var state := {
-		"version": 1,
+		"version": 2,
+		"scenario_id": sc["id"],
+		"scenario_title": sc["title"],
 		"player_faction": player_faction,
-		"year": 1861,
-		"month": 4,
+		"year": int(sc["year"]),
+		"month": int(sc["month"]),
 		"turn": 1,
 		"phase": "strategic",
 		"winner": "",
 		"victory_reason": "",
-		"selected_district_id": "washington" if player_faction == "USA" else "richmond",
-		"districts": GDData.create_initial_districts(),
+		"selected_district_id": sc["usa_focus"] if is_usa else sc["csa_focus"],
+		"districts": districts,
 		"links": GDData.create_district_links(),
-		"commanders": GDData.create_initial_commanders(),
+		"commanders": commanders,
 		"factions": {
 			"USA": {
-				"treasury": 1450,
-				"approval": 74,
-				"war_weariness": 6,
-				"blockade_strength": 42,
+				"treasury": int(sc["usa_treasury"]),
+				"approval": int(sc["usa_approval"]),
+				"war_weariness": int(sc["usa_war_weariness"]),
+				"blockade_strength": int(sc["blockade"]),
 				"foreign_recognition": 0,
 				"censure_count": 0,
 				"total_casualties": 0,
@@ -137,11 +227,11 @@ static func create_new_game(player_faction: String) -> Dictionary:
 				"active_directive": "Anaconda Plan — Establish Coastal Blockade",
 			},
 			"CSA": {
-				"treasury": 980,
-				"approval": 82,
-				"war_weariness": 4,
+				"treasury": int(sc["csa_treasury"]),
+				"approval": int(sc["csa_approval"]),
+				"war_weariness": int(sc["csa_war_weariness"]),
 				"blockade_strength": 28,
-				"foreign_recognition": 18,
+				"foreign_recognition": int(sc["recognition"]),
 				"censure_count": 0,
 				"total_casualties": 0,
 				"battles_won": 0,
@@ -154,38 +244,24 @@ static func create_new_game(player_faction: String) -> Dictionary:
 		"dispatch_queue": [],
 		"recent_arrows": [],
 		"log": [],
-		"fired_events": ["intro_1861"],
-		"naval_strategy": "blockade" if player_faction == "USA" else "raiders",
+		"fired_events": sc["fired_events"].duplicate(),
+		"naval_strategy": "blockade" if is_usa else "raiders",
 	}
 
 	refresh_intel(state)
-	var is_usa := player_faction == "USA"
+	refresh_supply_lines(state)
+	var cam: Dictionary = sc["camera"] if is_usa else sc["csa_camera"]
 	state["dispatch_queue"].append({
 		"id": _next_id("disp"),
-		"date_label": "APRIL 1861 — FORT SUMTER & THE CALL TO ARMS",
-		"headline": "THE UNION IN PERIL" if is_usa else "A NEW NATION UNDER ARMS",
+		"date_label": sc["dispatch_date"],
+		"headline": sc["usa_headline"] if is_usa else sc["csa_headline"],
 		"subtitle": "War Department — Executive Mansion, Washington, D.C." if is_usa else "War Department — Executive Mansion, Richmond, Virginia",
-		"body": (
-			"At half past four on the morning of April 12, Confederate mortars opened upon Fort Sumter in Charleston Harbor. " +
-			"President Lincoln has called for seventy-five thousand volunteers and appointed you Commander-in-Chief. " +
-			"Secure the border states, tighten the naval blockade, split the Confederacy down the Mississippi, and carry Richmond — while keeping the confidence of Congress."
-		) if is_usa else (
-			"Cannon smoke still drifts across Charleston Harbor as Virginia, North Carolina, and Tennessee cast their lot with the Confederacy. " +
-			"President Davis has placed the armies of the South under your supreme command. " +
-			"Outnumbered in foundries and rails, guard Richmond, hold Vicksburg, raid northern supply lines, and win decisive victories to secure European recognition."
-		),
-		"quote": (
-			"We must think anew, and act anew. We must disenthrall ourselves, and then we shall save our country."
-		) if is_usa else (
-			"All we ask is to be let alone — yet if war must come, let us strike where the enemy least expects us."
-		),
-		"quote_author": "Abraham Lincoln" if is_usa else "Jefferson Davis & War Council, 1861",
+		"body": sc["usa_body"] if is_usa else sc["csa_body"],
+		"quote": sc["usa_quote"] if is_usa else sc["csa_quote"],
+		"quote_author": ("Abraham Lincoln" if sc["id"] != "1864_overland" else "Lt. Gen. Ulysses S. Grant") if is_usa else ("Jefferson Davis & War Council" if sc["id"] == "1861_sumter" else "Gen. Robert E. Lee"),
 		"kind": "campaign_intro",
-		"camera": {
-			"start_x": 1198.0, "start_y": 616.0, "start_zoom": 1.85,
-			"end_x": 1325.0 if is_usa else 1338.0, "end_y": 200.0 if is_usa else 326.0, "end_zoom": 1.38,
-		},
-		"highlight_district_ids": ["charleston", "washington", "northern_va"] if is_usa else ["charleston", "richmond", "northern_va"],
+		"camera": cam.duplicate(),
+		"highlight_district_ids": sc["highlight"].duplicate(),
 		"arrow_from": "",
 		"arrow_to": "",
 		"arrow_faction": "",
@@ -193,7 +269,7 @@ static func create_new_game(player_faction: String) -> Dictionary:
 
 	add_log(
 		state, "event",
-		"April 1861: Fort Sumter has fallen. You assume supreme command of the %s armies." % GDData.get_faction_short(player_faction),
+		"%s (%s): You assume supreme command of the %s armies." % [format_date(int(state["year"]), int(state["month"])), sc["title"], GDData.get_faction_short(player_faction)],
 		state["selected_district_id"]
 	)
 	return state
@@ -225,6 +301,8 @@ static func recruit_regiments(state: Dictionary, district_id: String, branch: St
 	var f_state: Dictionary = state["factions"][pf]
 	if d["owner"] != pf:
 		return {"ok": false, "message": "You do not control this district."}
+	if not d.get("in_supply", true):
+		return {"ok": false, "message": "Cut off from supply lines — restore rail or corridor before mustering regulars!"}
 
 	var unit_costs := {"infantry": 75.0, "cavalry": 115.0, "artillery": 120.0, "sharpshooters": 105.0}
 	var scale: float = float(amount) / 1000.0
@@ -439,6 +517,7 @@ static func partisan_raid(state: Dictionary, from_id: String, target_id: String)
 	target["rail_damaged"] = true
 	target["forces"]["morale"] = clampi(int(target["forces"]["morale"]) - int(round(6.0 * bonus)), 20, 100)
 	target["intel_level"] = 2
+	refresh_supply_lines(state)
 
 	var loss: int = mini(int(from["forces"]["cavalry"]), int(round(90.0 + randf() * 110.0)))
 	from["forces"]["cavalry"] = maxi(0, int(from["forces"]["cavalry"]) - loss)
@@ -468,6 +547,7 @@ static func repair_railroads(state: Dictionary, district_id: String) -> Dictiona
 		return {"ok": false, "message": "Need $%dk to repair railroads." % cost}
 	f_state["treasury"] = int(f_state["treasury"]) - cost
 	d["rail_damaged"] = false
+	refresh_supply_lines(state)
 	var msg := "Railroad Engineers restored track and rolling stock through %s." % d["name"]
 	add_log(state, "logistics", msg, d["id"])
 	return {"ok": true, "message": msg}
@@ -550,6 +630,56 @@ static func toggle_commander_autonomy(state: Dictionary, commander_id: String) -
 	cmd["autonomous"] = not bool(cmd["autonomous"])
 	var msg := ("Delegated autonomous theater command to %s %s." % [cmd["rank"], cmd["name"]]) if cmd["autonomous"] else ("Resumed direct War Department control over %s %s." % [cmd["rank"], cmd["name"]])
 	add_log(state, "military", msg, cmd["district_id"])
+	return {"ok": true, "message": msg}
+
+static func promote_commander(state: Dictionary, commander_id: String) -> Dictionary:
+	var pf: String = state["player_faction"]
+	if not state["commanders"].has(commander_id):
+		return {"ok": false, "message": "Unknown commander."}
+	var cmd: Dictionary = state["commanders"][commander_id]
+	if cmd["faction"] != pf:
+		return {"ok": false, "message": "Commander not under your authority."}
+	if int(cmd["rank_level"]) >= 4:
+		return {"ok": false, "message": "%s already holds supreme rank (%s)." % [cmd["name"], cmd["rank"]]}
+	var cost := 120
+	var f_state: Dictionary = state["factions"][pf]
+	if int(f_state["treasury"]) < cost:
+		return {"ok": false, "message": "Need $%dk for War Department commission & staff expansion." % cost}
+	f_state["treasury"] = int(f_state["treasury"]) - cost
+	cmd["rank_level"] = int(cmd["rank_level"]) + 1
+	var lvl: int = int(cmd["rank_level"])
+	cmd["rank"] = "Brig. Gen." if lvl == 2 else ("Maj. Gen." if lvl == 3 else "Lt. Gen.")
+	cmd["leadership"] = clampi(int(cmd["leadership"]) + 4, 0, 100)
+	cmd["tactics"] = clampi(int(cmd["tactics"]) + 2, 0, 100)
+	cmd["politics"] = clampi(int(cmd["politics"]) + 3, 0, 100)
+	var msg := "Senate confirmed promotion of %s to %s (+4 LDR, +2 TAC, +3 POL)!" % [cmd["name"], cmd["rank"]]
+	add_log(state, "politics", msg, cmd["district_id"])
+	return {"ok": true, "message": msg}
+
+static func reassign_commander(state: Dictionary, commander_id: String, target_district_id: String) -> Dictionary:
+	var pf: String = state["player_faction"]
+	if not state["commanders"].has(commander_id) or not state["districts"].has(target_district_id):
+		return {"ok": false, "message": "Invalid commander or destination."}
+	var cmd: Dictionary = state["commanders"][commander_id]
+	var target: Dictionary = state["districts"][target_district_id]
+	if cmd["faction"] != pf or target["owner"] != pf:
+		return {"ok": false, "message": "Can only reassign friendly generals to friendly districts."}
+	if cmd["district_id"] == target_district_id:
+		return {"ok": false, "message": "%s is already stationed in %s." % [cmd["short_name"], target["name"]]}
+	if cmd["acted"]:
+		return {"ok": false, "message": "%s has already executed orders this month." % cmd["name"]}
+	if not target.get("in_supply", true):
+		return {"ok": false, "message": "Cannot dispatch staff by rail into a cut-off district."}
+	var cost := 25
+	var f_state: Dictionary = state["factions"][pf]
+	if int(f_state["treasury"]) < cost:
+		return {"ok": false, "message": "Need $%dk for special rail & telegraph dispatch." % cost}
+	f_state["treasury"] = int(f_state["treasury"]) - cost
+	var prev_id: String = cmd["district_id"]
+	cmd["district_id"] = target_district_id
+	cmd["acted"] = true
+	var msg := "%s %s reassigned by rail from %s to %s ($%dk)." % [cmd["rank"], cmd["name"], state["districts"][prev_id]["key_city"], target["key_city"], cost]
+	add_log(state, "military", msg, target_district_id)
 	return {"ok": true, "message": msg}
 
 static func prepare_invasion(state: Dictionary, from_id: String, target_id: String, commit_ratio: float = 0.75) -> Dictionary:
@@ -798,6 +928,7 @@ static func apply_battle_result(state: Dictionary, result: Dictionary, queue_dis
 	state["pending_battle"] = null
 	state["phase"] = "strategic"
 	refresh_intel(state)
+	refresh_supply_lines(state)
 	add_log(state, "military", "%s — %s" % [result["headline"], result["narrative"]], target["id"])
 
 	if queue_dispatch:
@@ -1134,6 +1265,17 @@ static func _trigger_historical_events(state: Dictionary) -> void:
 			"camera": {"start_x": 1424.0, "start_y": 368.0, "start_zoom": 1.9, "end_x": 1338.0, "end_y": 326.0, "end_zoom": 1.5},
 			"highlight_district_ids": ["norfolk", "richmond", "washington"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
 		})
+	elif int(state["year"]) == 1862 and int(state["month"]) == 4:
+		state["fired_events"].append(key)
+		state["dispatch_queue"].append({
+			"id": _next_id("disp"), "date_label": "APRIL 1862 — SHILOH & THE TENNESSEE RIVER",
+			"headline": "THE HORNET'S NEST", "subtitle": "Bloody Spring along the Western Rivers",
+			"body": "Two days of ferocious woodland combat at Shiloh have shattered every illusion of a short war. Both sides rush reinforcements by steamboat and rail toward the Mississippi corridor.",
+			"quote": "I saw an open field so covered with dead that it would have been possible to walk across the clearing stepping on dead bodies without a foot touching the ground.",
+			"quote_author": "Ulysses S. Grant", "kind": "historic_event",
+			"camera": {"start_x": 626.0, "start_y": 438.0, "start_zoom": 1.85, "end_x": 508.0, "end_y": 466.0, "end_zoom": 1.42},
+			"highlight_district_ids": ["shiloh", "corinth", "memphis"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
+		})
 	elif int(state["year"]) == 1863 and int(state["month"]) == 1:
 		state["fired_events"].append(key)
 		state["factions"]["USA"]["approval"] = clampi(int(state["factions"]["USA"]["approval"]) + 6, 0, 100)
@@ -1147,6 +1289,45 @@ static func _trigger_historical_events(state: Dictionary) -> void:
 			"camera": {"start_x": 1325.0, "start_y": 200.0, "start_zoom": 1.85, "end_x": 960.0, "end_y": 540.0, "end_zoom": 1.2},
 			"highlight_district_ids": ["washington"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
 		})
+	elif int(state["year"]) == 1863 and int(state["month"]) == 11:
+		state["fired_events"].append(key)
+		state["factions"]["USA"]["approval"] = clampi(int(state["factions"]["USA"]["approval"]) + 8, 0, 100)
+		state["dispatch_queue"].append({
+			"id": _next_id("disp"), "date_label": "NOVEMBER 19, 1863 — SOLDIERS' NATIONAL CEMETERY",
+			"headline": "THE GETTYSBURG ADDRESS", "subtitle": "Gettysburg, Pennsylvania",
+			"body": "Standing beside the graves of the fallen in Pennsylvania, President Lincoln has rededicated the Republic to the proposition that government of the people, by the people, for the people shall not perish from the earth.",
+			"quote": "That these dead shall not have died in vain — that this nation, under God, shall have a new birth of freedom.",
+			"quote_author": "Abraham Lincoln, November 19, 1863", "kind": "historic_event",
+			"camera": {"start_x": 1292.0, "start_y": 92.0, "start_zoom": 1.9, "end_x": 1325.0, "end_y": 200.0, "end_zoom": 1.38},
+			"highlight_district_ids": ["pennsylvania", "washington"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
+		})
+	elif int(state["year"]) == 1864 and int(state["month"]) == 11:
+		state["fired_events"].append(key)
+		var usa_app: int = int(state["factions"]["USA"]["approval"])
+		if usa_app >= 55:
+			state["factions"]["USA"]["approval"] = clampi(usa_app + 12, 0, 100)
+			state["factions"]["CSA"]["foreign_recognition"] = clampi(int(state["factions"]["CSA"]["foreign_recognition"]) - 20, 0, 100)
+			state["dispatch_queue"].append({
+				"id": _next_id("disp"), "date_label": "NOVEMBER 1864 — PRESIDENTIAL ELECTION",
+				"headline": "LINCOLN RE-ELECTED IN A LANDSLIDE", "subtitle": "Soldiers' Ballots Carry the Union Ticket",
+				"body": "Buoyed by battlefield progress and overwhelming ballots from regiments in the field, President Lincoln wins a resounding second term — ending Confederate hopes of a negotiated Northern armistice.",
+				"quote": "With malice toward none; with charity for all; let us strive on to finish the work we are in.",
+				"quote_author": "Abraham Lincoln", "kind": "historic_event",
+				"camera": {"start_x": 1325.0, "start_y": 200.0, "start_zoom": 1.85, "end_x": 1338.0, "end_y": 326.0, "end_zoom": 1.42},
+				"highlight_district_ids": ["washington", "richmond"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
+			})
+		else:
+			state["factions"]["USA"]["approval"] = clampi(usa_app - 10, 10, 100)
+			state["factions"]["CSA"]["foreign_recognition"] = clampi(int(state["factions"]["CSA"]["foreign_recognition"]) + 14, 0, 100)
+			state["dispatch_queue"].append({
+				"id": _next_id("disp"), "date_label": "NOVEMBER 1864 — PRESIDENTIAL ELECTION",
+				"headline": "PEACE DEMOCRATS SURGE AT THE POLLS", "subtitle": "War Weariness Grips the Northern States",
+				"body": "Bitter casualties and stalled fronts have shaken Northern resolve. Peace advocates gain major leverage in Congress while European chancelleries reconsider recognizing Richmond.",
+				"quote": "The Union must be saved swiftly, lest exhaustion undo four years of sacrifice.",
+				"quote_author": "New York Tribune, November 1864", "kind": "historic_event",
+				"camera": {"start_x": 1445.0, "start_y": 92.0, "start_zoom": 1.75, "end_x": 1325.0, "end_y": 200.0, "end_zoom": 1.38},
+				"highlight_district_ids": ["philadelphia", "washington"], "arrow_from": "", "arrow_to": "", "arrow_faction": "",
+			})
 
 static func end_month_turn(state: Dictionary) -> void:
 	if state["phase"] != "strategic":
@@ -1168,6 +1349,7 @@ static func advance_calendar_and_economy(state: Dictionary) -> void:
 
 	var season := get_season(int(state["month"]))
 	var blockade: float = float(state["factions"]["USA"]["blockade_strength"])
+	refresh_supply_lines(state)
 
 	for c in state["commanders"].values():
 		c["acted"] = false
@@ -1183,13 +1365,17 @@ static func advance_calendar_and_economy(state: Dictionary) -> void:
 
 	for d in state["districts"].values():
 		var f_state: Dictionary = state["factions"][d["owner"]]
+		var supplied: bool = d.get("in_supply", true)
 		var tax: int = int(round(float(d["industry"]) * (0.22 if d["rail_damaged"] else 0.38) * (0.5 + float(d["support"]) / 200.0)))
-		f_state["treasury"] = int(f_state["treasury"]) + tax
+		if supplied:
+			f_state["treasury"] = int(f_state["treasury"]) + tax
 
-		var prod: int = int(round(float(d["industry"]) * 0.72 * (0.65 if season == "Winter" else 1.0)))
-		var cons: int = int(round(float(get_total_men(d["forces"])) / 280.0))
+		var prod: int = int(round(float(d["industry"]) * (0.72 if supplied else 0.15) * (0.65 if season == "Winter" else 1.0)))
+		var cons: int = int(round(float(get_total_men(d["forces"])) / 280.0)) + (0 if supplied else 40)
 		d["supplies"] = clampi(int(d["supplies"]) + prod - cons, 0, 1200)
 
+		if not supplied and int(d["supplies"]) < 80 and get_total_men(d["forces"]) > 0:
+			d["forces"]["morale"] = clampi(int(d["forces"]["morale"]) - 6, 15, 100)
 		if int(d["supplies"]) == 0 and get_total_men(d["forces"]) > 0:
 			d["forces"]["morale"] = clampi(int(d["forces"]["morale"]) - 10, 15, 100)
 			d["forces"]["infantry"] = maxi(0, int(d["forces"]["infantry"]) - 200)
@@ -1199,10 +1385,10 @@ static func advance_calendar_and_economy(state: Dictionary) -> void:
 			d["militia"] = mini(2200, int(d["militia"]) + 150)
 
 		if d["owner"] == "CSA":
-			var target_p: float = 92.0 + blockade * 0.85 + (12.0 if d["coastal"] else 0.0) + (18.0 if d["rail_damaged"] else 0.0)
+			var target_p: float = 92.0 + blockade * 0.85 + (12.0 if d["coastal"] else 0.0) + (18.0 if d["rail_damaged"] else 0.0) + (20.0 if not supplied else 0.0)
 			d["market_price"] = clampi(int(round(float(d["market_price"]) * 0.65 + target_p * 0.35)), 80, 200)
 		else:
-			var target_p: float = 80.0 + float(state["factions"]["USA"]["war_weariness"]) * 0.45 + (15.0 if d["rail_damaged"] else 0.0)
+			var target_p: float = 80.0 + float(state["factions"]["USA"]["war_weariness"]) * 0.45 + (15.0 if d["rail_damaged"] else 0.0) + (20.0 if not supplied else 0.0)
 			d["market_price"] = clampi(int(round(float(d["market_price"]) * 0.65 + target_p * 0.35)), 70, 150)
 
 	if state["player_faction"] == "USA":
@@ -1226,6 +1412,7 @@ static func advance_calendar_and_economy(state: Dictionary) -> void:
 		f_s["approval"] = clampi(int(f_s["approval"]) + delta, 10, 100)
 
 	refresh_intel(state)
+	refresh_supply_lines(state)
 	_trigger_historical_events(state)
 	check_victory_conditions(state)
 

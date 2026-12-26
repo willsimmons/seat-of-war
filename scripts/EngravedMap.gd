@@ -499,6 +499,14 @@ func _draw_district_markers(t_sec: float, _archival: bool) -> void:
 			closed.append(poly[0])
 			draw_polyline(closed, Color(0.22, 0.14, 0.08), 1.15, true)
 
+		var in_supply: bool = d.get("in_supply", true)
+		var is_depot: bool = d.get("is_depot", false)
+
+		# Cut-Off Supply Warning Ring (Siege / Isolated Pocket!)
+		if not in_supply:
+			var sr := (17.5 if is_cap else 13.0) + pulse * 2.2
+			draw_arc(pos, sr, 0.0, TAU, 28, Color(0.86, 0.42, 0.08, 0.92), 2.4, true)
+
 		# Enamel & brass district disc
 		var radius := 10.5 if is_cap else (8.8 if (is_hov or is_sel) else 7.4)
 		draw_circle(pos, radius + 1.4, Color(0.14, 0.09, 0.05))
@@ -507,6 +515,12 @@ func _draw_district_markers(t_sec: float, _archival: bool) -> void:
 
 		if is_cap:
 			_draw_star(pos, 5, 5.8, 2.5, Color(0.98, 0.86, 0.52))
+		elif is_depot:
+			var dp := PackedVector2Array([
+				pos + Vector2(0, -3.8), pos + Vector2(3.8, 0),
+				pos + Vector2(0, 3.8), pos + Vector2(-3.8, 0),
+			])
+			draw_colored_polygon(dp, Color(0.96, 0.84, 0.46))
 		else:
 			draw_circle(pos, 2.2, accent)
 
@@ -534,11 +548,16 @@ func _draw_district_markers(t_sec: float, _archival: bool) -> void:
 		draw_rect(rrect, Color(0.92, 0.85, 0.70), false, 0.85)
 		draw_string(_font_bold, Vector2(rrect.position.x, rrect.position.y + 9.8), ribbon, HORIZONTAL_ALIGNMENT_CENTER, rw, 8, Color(0.98, 0.95, 0.86))
 
-		# Gunboat anchor pip & damaged rail X
+		# Gunboat anchor pip, cut-off supply badge (!), & damaged rail X
 		if int(d["gunboats"]) > 0 and visible:
 			draw_circle(pos + Vector2(radius + 5.2, -3.5), 3.3, Color(0.15, 0.36, 0.48))
 			draw_arc(pos + Vector2(radius + 5.2, -3.5), 3.3, 0.0, TAU, 14, Color(0.97, 0.93, 0.83), 0.9)
-		if d["rail_damaged"]:
+		if not in_supply:
+			var wpos := pos + Vector2(-radius - 7.5, -3.5)
+			draw_circle(wpos, 5.2, Color(0.82, 0.36, 0.06))
+			draw_arc(wpos, 5.2, 0.0, TAU, 14, Color(0.98, 0.94, 0.84), 0.9)
+			draw_string(_font_bold, wpos + Vector2(-4, 3.5), "!", HORIZONTAL_ALIGNMENT_CENTER, 8, 9, Color(0.99, 0.96, 0.88))
+		elif d["rail_damaged"]:
 			draw_string(_font_bold, pos + Vector2(-radius - 10, 4), "X", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.70, 0.16, 0.11))
 
 func _draw_star(center: Vector2, spikes: int, outer_r: float, inner_r: float, col: Color) -> void:

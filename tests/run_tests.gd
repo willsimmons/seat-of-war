@@ -66,6 +66,8 @@ func _run_all() -> void:
 		_assert(main_inst.active_dispatch.is_empty(), "Main UI dismisses dispatch into Strategic War Room")
 		main_inst.active_tab = "quartermaster"
 		main_inst._rebuild_ui()
+		main_inst.active_tab = "generals"
+		main_inst._rebuild_ui()
 		main_inst.active_tab = "log"
 		main_inst._rebuild_ui()
 		main_inst.active_tab = "campaign"
@@ -222,6 +224,32 @@ func _run_all() -> void:
 	var summary := Tac.build_summary(tb)
 	Sim.apply_battle_result(state, summary, true)
 	_assert(state["phase"] == "strategic" and state["districts"]["northern_va"]["owner"] == "USA", "Victory captures Northern Virginia and returns to strategic map")
+
+	# 9. v0.3 Historical Campaign Scenarios (1861 / 1862 / 1863 / 1864)
+	var sc_all := GDData.get_scenarios()
+	_assert(sc_all.size() == 4, "All 4 historical Civil War scenarios defined (1861, 1862, 1863, 1864)")
+	var st_63 := Sim.create_new_game("USA", "1863_gettysburg")
+	_assert(int(st_63["year"]) == 1863 and int(st_63["month"]) == 7 and st_63["districts"]["pennsylvania"]["owner"] == "CSA" and st_63["commanders"]["lee"]["district_id"] == "pennsylvania", "1863 Gettysburg scenario starts July 1863 with Lee in Pennsylvania")
+	var st_64 := Sim.create_new_game("USA", "1864_overland")
+	_assert(int(st_64["year"]) == 1864 and int(st_64["month"]) == 5 and st_64["commanders"]["grant"]["rank"] == "Lt. Gen." and st_64["commanders"]["sherman"]["district_id"] == "chattanooga", "1864 Overland scenario promotes Grant to Lt. Gen. and places Sherman at Chattanooga")
+
+	# 10. v0.3 BFS Supply-Line Connectivity & Cut-Off Enforcement
+	var st_sup := Sim.create_new_game("USA", "1863_gettysburg")
+	# In 1863 Gettysburg, if we surround Pennsylvania by cutting Shenandoah to USA, Lee's pocket in PA is cut off!
+	st_sup["districts"]["shenandoah"]["owner"] = "USA"
+	Sim.refresh_supply_lines(st_sup)
+	_assert(not st_sup["districts"]["pennsylvania"]["in_supply"], "BFS Supply Engine detects encircled pocket (Pennsylvania cut off from Confederate depots)")
+	st_sup["districts"]["shenandoah"]["owner"] = "CSA"
+	Sim.refresh_supply_lines(st_sup)
+	_assert(st_sup["districts"]["pennsylvania"]["in_supply"], "Restoring Shenandoah corridor reconnects Pennsylvania to Confederate supply lines")
+
+	# 11. v0.3 War Department Commander Promotion & Rail Reassignment
+	var st_gen := Sim.create_new_game("USA", "1861_sumter")
+	var ldr_before: int = int(st_gen["commanders"]["sherman"]["leadership"])
+	var r_pro := Sim.promote_commander(st_gen, "sherman")
+	_assert(r_pro["ok"] and st_gen["commanders"]["sherman"]["rank"] == "Maj. Gen." and int(st_gen["commanders"]["sherman"]["leadership"]) == ldr_before + 4, "Senate promotes Sherman to Maj. Gen. (+4 LDR)")
+	var r_mv := Sim.reassign_commander(st_gen, "sherman", "washington")
+	_assert(r_mv["ok"] and st_gen["commanders"]["sherman"]["district_id"] == "washington" and st_gen["commanders"]["sherman"]["acted"], "Telegraph rail reassignment moves Sherman to Washington HQ")
 
 	print("=== Summary: %d passed, %d failed ===" % [passed, failures])
 	quit(0 if failures == 0 else 1)
