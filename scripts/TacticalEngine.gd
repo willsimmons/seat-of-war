@@ -1,8 +1,13 @@
 class_name TacticalEngine
 extends RefCounted
 
+## Multi-Day Tactical Battlefield Engine (Days 1-3: Morning / Midday / Afternoon / Dusk,
+## Nightfall Bivouac, Day-2 Reinforcements, Unit Formations, & Commander Cut-In Orders).
+
 const GDData = preload("res://scripts/GameData.gd")
 const Sim = preload("res://scripts/Simulation.gd")
+
+const PHASE_NAMES: Array[String] = ["Morning", "Midday", "Afternoon", "Dusk"]
 
 const TERRAIN_DEFENSE: Dictionary = {
 	"field": 0.0,
@@ -23,6 +28,32 @@ const TERRAIN_MOVE_COST: Dictionary = {
 	"fort": 1,
 	"town": 1,
 }
+
+const FORMATION_BADGE: Dictionary = {
+	"line": "L",
+	"column": "C",
+	"skirmish": "S",
+	"entrenched": "E",
+}
+
+const FORMATION_LABEL: Dictionary = {
+	"line": "Line",
+	"column": "Column",
+	"skirmish": "Skirmish",
+	"entrenched": "Entrenched",
+}
+
+static func get_day_and_phase(turn: int) -> Dictionary:
+	var idx := maxi(0, turn - 1)
+	var day := int(floor(float(idx) / 4.0)) + 1
+	var p_idx := idx % 4
+	var p_name := PHASE_NAMES[p_idx]
+	return {
+		"day": day,
+		"phase_index": p_idx,
+		"phase_name": p_name,
+		"label": "Day %d · %s" % [day, p_name],
+	}
 
 static func hex_distance(c1: int, r1: int, c2: int, r2: int) -> int:
 	var x1: int = c1 - int(floor(float(r1 - (r1 & 1)) / 2.0))
@@ -131,10 +162,12 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 			var pos: Vector2i = take_slot.call()
 			var men := (inf - per * (num_inf - 1)) if i == num_inf - 1 else per
 			var ord_s := "1st" if i == 0 else ("2nd" if i == 1 else "3rd")
+			var start_form := "entrenched" if (side == "defender" and grid[pos.y][pos.x]["terrain"] in ["fort", "town"]) else "line"
 			units.append({
 				"id": "%s_inf_%d" % [side, i], "name": "%s %s Infantry Brig." % [ord_s, prefix],
 				"faction": faction, "branch": "infantry", "men": men, "max_men": men, "cannons": 0,
 				"morale": int(forces["morale"]), "training": int(forces["training"]),
+				"formation": start_form, "breastworks": start_form == "entrenched",
 				"col": pos.x, "row": pos.y, "moved": false, "acted": false, "routed": false, "is_militia": false,
 			})
 
@@ -145,6 +178,7 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 			"id": "%s_cav_0" % side, "name": "1st %s Cavalry Regt." % prefix,
 			"faction": faction, "branch": "cavalry", "men": men, "max_men": men, "cannons": 0,
 			"morale": int(forces["morale"]), "training": int(forces["training"]),
+			"formation": "column" if side == "attacker" else "line", "breastworks": false,
 			"col": pos.x, "row": pos.y, "moved": false, "acted": false, "routed": false, "is_militia": false,
 		})
 
@@ -155,6 +189,7 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 			"id": "%s_sharp_0" % side, "name": "%s Sharpshooters" % prefix,
 			"faction": faction, "branch": "sharpshooters", "men": men, "max_men": men, "cannons": 0,
 			"morale": clampi(int(forces["morale"]) + 5, 0, 100), "training": clampi(int(forces["training"]) + 6, 0, 100),
+			"formation": "skirmish", "breastworks": false,
 			"col": pos.x, "row": pos.y, "moved": false, "acted": false, "routed": false, "is_militia": false,
 		})
 
@@ -165,6 +200,7 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 			"id": "%s_art_0" % side, "name": "%s Reserve Artillery" % prefix,
 			"faction": faction, "branch": "artillery", "men": men, "max_men": men, "cannons": maxi(1, int(forces["cannons"])),
 			"morale": int(forces["morale"]), "training": int(forces["training"]),
+			"formation": "line", "breastworks": false,
 			"col": pos.x, "row": pos.y, "moved": false, "acted": false, "routed": false, "is_militia": false,
 		})
 
@@ -173,7 +209,7 @@ static func _build_units(faction: String, forces: Dictionary, militia: int, side
 		units.append({
 			"id": "def_mil_0", "name": "State Militia Regt.",
 			"faction": faction, "branch": "infantry", "men": militia, "max_men": militia, "cannons": 0,
-			"morale": 64, "training": 48,
+			"morale": 64, "training": 48, "formation": "line", "breastworks": false,
 			"col": pos.x, "row": pos.y, "moved": false, "acted": false, "routed": false, "is_militia": true,
 		})
 
@@ -190,8 +226,18 @@ static func create_tactical_battle(state: Dictionary, battle: Dictionary) -> Dic
 
 	var att_cid: String = battle["attacker_commander_id"]
 	var def_cid: String = battle["defender_commander_id"]
+	var att_cmd: Variant = state["commanders"].get(att_cid, null) if att_cid != "" else null
+	var def_cmd: Variant = state["commanders"].get(def_cid, null) if def_cid != "" else null
+
+	# A.S. Johnston Day-1 surprise assault morale boost
+	if att_cmd is Dictionary and att_cmd["id"] == "as_johnston":
+		for u in units:
+			if u["faction"] == battle["attacker_faction"]:
+				u["morale"] = clampi(int(u["morale"]) + 10, 0, 100)
+
 	var tb := {
 		"battle": battle,
+		"biome": battle["biome"],
 		"target_name": target["name"],
 		"target_city": target["key_city"],
 		"cols": 12,
@@ -200,15 +246,22 @@ static func create_tactical_battle(state: Dictionary, battle: Dictionary) -> Dic
 		"units": units,
 		"turn": 1,
 		"max_turns": 12,
+		"day": 1,
+		"max_days": 3,
+		"day_phase": "Morning",
 		"active_faction": battle["attacker_faction"],
 		"player_faction": state["player_faction"],
 		"selected_unit_id": "",
 		"gunboat_used_this_turn": false,
+		"order_used_today": {"USA": false, "CSA": false},
+		"order_buffs": {"USA": "", "CSA": ""},
+		"active_cutin": null,
+		"nightfall_banner": null,
 		"reinforcements_arrived": false,
 		"weather": battle["weather"],
-		"attacker_commander": state["commanders"].get(att_cid, null) if att_cid != "" else null,
-		"defender_commander": state["commanders"].get(def_cid, null) if def_cid != "" else null,
-		"log": ["Dawn breaks over %s (%s). %s advances toward the earthworks." % [target["key_city"], battle["weather"], GDData.get_faction_short(battle["attacker_faction"])]],
+		"attacker_commander": att_cmd,
+		"defender_commander": def_cmd,
+		"log": ["Day 1 Morning breaks over %s (%s). %s deploys across the topographical lines." % [target["key_city"], battle["weather"], GDData.get_faction_short(battle["attacker_faction"])]],
 		"fx": [],
 		"finished": false,
 		"winner": "",
@@ -225,8 +278,116 @@ static func create_tactical_battle(state: Dictionary, battle: Dictionary) -> Dic
 				break
 	return tb
 
-static func get_unit_move_points(unit: Dictionary, weather: String) -> int:
+static func get_faction_commander(tb: Dictionary, faction: String) -> Variant:
+	return tb["attacker_commander"] if faction == tb["battle"]["attacker_faction"] else tb["defender_commander"]
+
+static func set_unit_formation(tb: Dictionary, unit_id: String, formation: String) -> Dictionary:
+	if not FORMATION_LABEL.has(formation):
+		return {"ok": false, "message": "Unknown formation."}
+	var u: Variant = find_unit(tb, unit_id)
+	if not (u is Dictionary) or u["faction"] != tb["active_faction"] or u["routed"]:
+		return {"ok": false, "message": "Select an active friendly brigade."}
+	if u["acted"]:
+		return {"ok": false, "message": "Brigade has already fired this phase."}
+	if u["branch"] == "artillery" and formation == "skirmish":
+		return {"ok": false, "message": "Artillery batteries cannot deploy as skirmishers."}
+	if u["formation"] == formation:
+		return {"ok": false, "message": "Already in %s formation." % FORMATION_LABEL[formation]}
+
+	u["formation"] = formation
+	if formation == "entrenched":
+		u["moved"] = true
+		u["breastworks"] = true
+	else:
+		u["breastworks"] = false
+
+	var msg := "%s reformed into %s order." % [u["name"], FORMATION_LABEL[formation]]
+	tb["log"].push_front(msg)
+	return {"ok": true, "message": msg}
+
+static func get_commander_order_preview(tb: Dictionary, faction: String) -> Dictionary:
+	var cmd: Variant = get_faction_commander(tb, faction)
+	var cid: String = cmd["id"] if cmd is Dictionary else ""
+	var cname: String = ("%s %s" % [cmd["rank"], cmd["name"]]) if cmd is Dictionary else (GDData.get_faction_short(faction) + " Staff")
+	var trait_n: String = cmd.get("trait_name", "Rally the Colors") if cmd is Dictionary else "Rally the Colors"
+
+	if cid == "lee":
+		return {"title": "Audacity!", "commander_name": cname, "quote": "Strike their flank before they can form line!", "effect": "+22% Attack & +16 Morale to all brigades this phase", "buff": "audacity"}
+	if cid == "jackson":
+		return {"title": "Foot Cavalry!", "commander_name": cname, "quote": "Mystify, mislead, and surprise the enemy!", "effect": "+1 Movement, refresh unacted Infantry, & +15% Attack", "buff": "foot_cavalry"}
+	if cid == "grant":
+		return {"title": "Unconditional Surrender!", "commander_name": cname, "quote": "No terms except immediate surrender — I propose to move upon your works!", "effect": "+20% Assault Firepower & +18 Morale to all brigades", "buff": "unconditional"}
+	if cid in ["thomas", "meade", "longstreet", "je_johnston", "pemberton"]:
+		return {"title": trait_n + "!", "commander_name": cname, "quote": "Hold this ridge at all hazards — not one foot back!", "effect": "+28% Defense, +15 Morale, & instant hasty breastworks", "buff": "hold_line"}
+	if cid in ["sheridan", "stuart", "forrest"]:
+		return {"title": trait_n + "!", "commander_name": cname, "quote": "Sound the bugles — ride straight for the guns!", "effect": "+1 Move & +30% Cavalry/Flank shock this phase", "buff": "cavalry_charge"}
+	if cid in ["farragut", "beauregard"]:
+		return {"title": trait_n + "!", "commander_name": cname, "quote": "Full steam ahead — double-shot every battery!", "effect": "+30% Artillery/Gunboat firepower & ready ironclad salvo", "buff": "ironclad_salvo"}
+	return {"title": trait_n + "!", "commander_name": cname, "quote": "Close up the ranks and press the colors forward!", "effect": "+15% Attack & +12 Morale to all friendly brigades", "buff": "rally"}
+
+static func activate_commander_order(tb: Dictionary, faction: String) -> Dictionary:
+	if tb["finished"] or tb["active_faction"] != faction:
+		return {"ok": false, "message": "Commander Order may only be issued on your phase."}
+	if tb["order_used_today"].get(faction, false):
+		return {"ok": false, "message": "Today's Commander Order has already been issued (resets at Nightfall)."}
+
+	var cmd: Variant = get_faction_commander(tb, faction)
+	var info := get_commander_order_preview(tb, faction)
+	var buff: String = info["buff"]
+	tb["order_used_today"][faction] = true
+	tb["order_buffs"][faction] = buff
+
+	for u in tb["units"]:
+		if u["faction"] != faction or u["routed"]:
+			continue
+		if buff in ["audacity", "unconditional", "rally"]:
+			u["morale"] = clampi(int(u["morale"]) + (18 if buff == "unconditional" else 15), 0, 100)
+		elif buff == "foot_cavalry":
+			u["morale"] = clampi(int(u["morale"]) + 10, 0, 100)
+			if u["branch"] == "infantry" and not u["acted"]:
+				u["moved"] = false
+		elif buff == "hold_line":
+			u["morale"] = clampi(int(u["morale"]) + 15, 0, 100)
+			if u["branch"] == "infantry":
+				u["breastworks"] = true
+		elif buff == "cavalry_charge":
+			u["morale"] = clampi(int(u["morale"]) + 12, 0, 100)
+			if u["branch"] == "cavalry" and not u["acted"]:
+				u["moved"] = false
+		elif buff == "ironclad_salvo":
+			u["morale"] = clampi(int(u["morale"]) + 10, 0, 100)
+			tb["gunboat_used_this_turn"] = false
+
+	tb["active_cutin"] = {
+		"commander": cmd,
+		"faction": faction,
+		"title": info["title"],
+		"commander_name": info["commander_name"],
+		"quote": info["quote"],
+		"effect": info["effect"],
+		"created_ms": Time.get_ticks_msec(),
+	}
+	var msg := "COMMANDER ORDER — %s issues \"%s\" (%s)" % [info["commander_name"], info["title"], info["effect"]]
+	tb["log"].push_front(msg)
+	return {"ok": true, "message": msg}
+
+static func get_unit_move_points(unit: Dictionary, weather: String, tb: Dictionary = {}) -> int:
+	var form: String = unit.get("formation", "line")
+	if form == "entrenched":
+		return 0
 	var base := 4 if unit["branch"] == "cavalry" else (3 if unit["branch"] == "sharpshooters" else 2)
+	if form == "column":
+		base += 1
+	if not tb.is_empty():
+		var fac: String = unit["faction"]
+		var cmd: Variant = get_faction_commander(tb, fac)
+		var buff: String = tb.get("order_buffs", {}).get(fac, "")
+		if cmd is Dictionary and cmd["id"] == "jackson" and unit["branch"] == "infantry" and form == "column":
+			base += 1
+		if cmd is Dictionary and cmd["id"] == "sheridan" and unit["branch"] == "cavalry":
+			base += 1
+		if buff == "foot_cavalry" or (buff == "cavalry_charge" and unit["branch"] == "cavalry"):
+			base += 1
 	if weather == "Rain & Mud" and unit["branch"] != "sharpshooters":
 		return maxi(1, base - 1)
 	return base
@@ -235,7 +396,7 @@ static func get_unit_range(unit: Dictionary, tile: Dictionary, weather: String, 
 	var r := 4 if unit["branch"] == "artillery" else (2 if unit["branch"] == "sharpshooters" else 1)
 	if unit["branch"] == "artillery" and tile["terrain"] == "hill":
 		r += 1
-	if weather == "Morning Fog" and turn <= 2 and r > 2:
+	if weather == "Morning Fog" and ((turn - 1) % 4 == 0) and r > 2:
 		r = 2
 	return r
 
@@ -255,7 +416,10 @@ static func get_reachable_hexes(tb: Dictionary, unit: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	if unit["moved"] or unit["routed"]:
 		return result
-	var mp := get_unit_move_points(unit, tb["weather"])
+	var mp := get_unit_move_points(unit, tb["weather"], tb)
+	if mp <= 0:
+		return result
+	var form: String = unit.get("formation", "line")
 	var visited: Dictionary = {}
 	var start_key := "%d,%d" % [int(unit["col"]), int(unit["row"])]
 	visited[start_key] = 0
@@ -266,7 +430,7 @@ static func get_reachable_hexes(tb: Dictionary, unit: Dictionary) -> Dictionary:
 		for nb in get_hex_neighbors(cur["col"], cur["row"], tb["cols"], tb["rows"]):
 			var tile: Dictionary = tb["grid"][nb.y][nb.x]
 			var step_cost: int = int(TERRAIN_MOVE_COST[tile["terrain"]])
-			if unit["branch"] == "sharpshooters" and tile["terrain"] in ["woods", "hill"]:
+			if (unit["branch"] == "sharpshooters" or form == "skirmish") and tile["terrain"] in ["woods", "hill"]:
 				step_cost = 1
 			if unit["branch"] == "cavalry" and tile["terrain"] == "woods":
 				step_cost = 3
@@ -307,6 +471,7 @@ static func move_unit(tb: Dictionary, unit_id: String, col: int, row: int) -> bo
 	unit["col"] = col
 	unit["row"] = row
 	unit["moved"] = true
+	unit["breastworks"] = false
 	var tile: Dictionary = tb["grid"][row][col]
 	if tile["objective"] and tile["owner"] != unit["faction"]:
 		tile["owner"] = unit["faction"]
@@ -325,8 +490,8 @@ static func attack_unit(tb: Dictionary, att_id: String, def_id: String) -> bool:
 	var dist := hex_distance(int(att["col"]), int(att["row"]), int(def["col"]), int(def["row"]))
 	var att_tile: Dictionary = tb["grid"][int(att["row"])][int(att["col"])]
 	var def_tile: Dictionary = tb["grid"][int(def["row"])][int(def["col"])]
-	var att_cmd: Variant = tb["attacker_commander"] if att["faction"] == tb["battle"]["attacker_faction"] else tb["defender_commander"]
-	var def_cmd: Variant = tb["attacker_commander"] if def["faction"] == tb["battle"]["attacker_faction"] else tb["defender_commander"]
+	var att_cmd: Variant = get_faction_commander(tb, att["faction"])
+	var def_cmd: Variant = get_faction_commander(tb, def["faction"])
 
 	var flanked := false
 	for ally in tb["units"]:
@@ -347,14 +512,69 @@ static func attack_unit(tb: Dictionary, att_id: String, def_id: String) -> bool:
 	if att_tile["terrain"] == "hill":
 		b_mod *= 1.15
 
+	# Unit formation modifiers
+	var att_form: String = att.get("formation", "line")
+	var def_form: String = def.get("formation", "line")
+	if att_form == "column":
+		b_mod *= (1.15 if dist == 1 else 0.85)
+	elif att_form == "skirmish":
+		b_mod *= 0.92
+	elif att_form == "entrenched":
+		b_mod *= 0.95
+
+	# Commander signature traits & active Cut-In order buffs
+	var att_buff: String = tb.get("order_buffs", {}).get(att["faction"], "")
+	var def_buff: String = tb.get("order_buffs", {}).get(def["faction"], "")
+	var trait_atk := 1.0
+	if att_cmd is Dictionary:
+		if att_cmd["id"] == "grant":
+			trait_atk *= 1.15
+		elif att_cmd["id"] == "lee" and flanked:
+			trait_atk *= 1.20
+		elif att_cmd["id"] == "forrest" and att["branch"] == "cavalry":
+			trait_atk *= 1.30
+		elif att_cmd["id"] == "beauregard" and att["branch"] == "artillery":
+			trait_atk *= 1.25
+	if att_buff == "audacity":
+		trait_atk *= 1.22
+	elif att_buff == "unconditional":
+		trait_atk *= 1.20
+	elif att_buff in ["foot_cavalry", "rally"]:
+		trait_atk *= 1.15
+	elif att_buff == "cavalry_charge" and (att["branch"] == "cavalry" or flanked):
+		trait_atk *= 1.30
+	elif att_buff == "ironclad_salvo" and att["branch"] == "artillery":
+		trait_atk *= 1.30
+
+	var form_def := 0.0
+	if def_form == "column":
+		form_def = -0.15
+	elif def_form == "skirmish" and def_tile["terrain"] in ["woods", "hill"]:
+		form_def = 0.22
+	elif def_form == "entrenched":
+		form_def = 0.35
+	if def.get("breastworks", false) and def_form != "entrenched":
+		form_def += 0.15
+	if def_cmd is Dictionary:
+		if def_cmd["id"] in ["meade", "thomas"] and def_tile["terrain"] in ["hill", "fort"]:
+			form_def += 0.20
+		elif def_cmd["id"] == "longstreet" and (def_form == "entrenched" or def.get("breastworks", false)):
+			form_def += 0.22
+		elif def_cmd["id"] == "pemberton" and def_tile["terrain"] in ["fort", "town"]:
+			form_def += 0.20
+	if def_buff == "hold_line":
+		form_def += 0.28
+
 	var cmd_b: float = (0.88 + float(att_cmd["tactics"]) * 0.003) if att_cmd is Dictionary else 0.94
-	var def_b: float = 1.0 + float(TERRAIN_DEFENSE[def_tile["terrain"]]) + (float(def_cmd["tactics"]) * 0.002 if def_cmd is Dictionary else 0.0)
-	var w_mod: float = 0.88 if tb["weather"] == "Rain & Mud" else 1.0
+	var def_b: float = maxf(0.75, 1.0 + float(TERRAIN_DEFENSE[def_tile["terrain"]]) + form_def + (float(def_cmd["tactics"]) * 0.002 if def_cmd is Dictionary else 0.0))
+	var w_mod: float = 0.88 if tb["weather"] == "Rain & Mud" else (0.93 if tb.get("day_phase", "") == "Dusk" else 1.0)
 	var f_mod: float = 1.25 if flanked else 1.0
 
-	var raw := maxf(350.0, float(att["men"])) * (0.18 + float(att["training"]) / 100.0 * 0.14) * (0.72 + float(att["morale"]) / 100.0 * 0.35) * b_mod * cmd_b * f_mod * w_mod
+	var raw := maxf(350.0, float(att["men"])) * (0.18 + float(att["training"]) / 100.0 * 0.14) * (0.72 + float(att["morale"]) / 100.0 * 0.35) * b_mod * cmd_b * trait_atk * f_mod * w_mod
 	var cas: int = maxi(80, int(round((raw / def_b) * (0.9 + randf() * 0.2))))
 	var m_hit: int = int(round(9.0 + float(cas) / maxf(400.0, float(def["max_men"])) * 34.0 + (5.0 if att["branch"] == "artillery" else 0.0) + (6.0 if flanked else 0.0)))
+	if def_cmd is Dictionary and def_cmd["id"] == "thomas" and def_tile["terrain"] in ["hill", "fort"]:
+		m_hit = int(round(float(m_hit) * 0.65))
 
 	def["men"] = maxi(0, int(def["men"]) - cas)
 	def["morale"] = clampi(int(def["morale"]) - m_hit, 0, 100)
@@ -362,7 +582,7 @@ static func attack_unit(tb: Dictionary, att_id: String, def_id: String) -> bool:
 
 	var ret_cas := 0
 	if dist == 1 and int(def["men"]) > 150 and att["branch"] != "artillery":
-		var counter := float(def["men"]) * (0.11 + float(def["training"]) / 100.0 * 0.08) * (1.0 + float(TERRAIN_DEFENSE[def_tile["terrain"]]) * 0.5)
+		var counter := float(def["men"]) * (0.11 + float(def["training"]) / 100.0 * 0.08) * (1.0 + float(TERRAIN_DEFENSE[def_tile["terrain"]]) * 0.5 + maxf(0.0, form_def * 0.4))
 		ret_cas = maxi(40, int(round(counter * (0.85 + randf() * 0.25))))
 		att["men"] = maxi(0, int(att["men"]) - ret_cas)
 		att["morale"] = clampi(int(att["morale"]) - int(round(5.0 + float(ret_cas) / maxf(400.0, float(att["max_men"])) * 20.0)), 0, 100)
@@ -397,7 +617,11 @@ static func fire_gunboat_barrage(tb: Dictionary, target_id: String) -> bool:
 	if not (def is Dictionary) or def["faction"] == tb["active_faction"] or def["routed"]:
 		return false
 
-	var cas: int = int(round((180.0 + float(naval) * 95.0) * (0.88 + randf() * 0.24)))
+	var cmd: Variant = get_faction_commander(tb, tb["active_faction"])
+	var mult := 1.35 if (cmd is Dictionary and cmd["id"] == "farragut") else 1.0
+	if tb.get("order_buffs", {}).get(tb["active_faction"], "") == "ironclad_salvo":
+		mult *= 1.30
+	var cas: int = int(round((180.0 + float(naval) * 95.0) * mult * (0.88 + randf() * 0.24)))
 	def["men"] = maxi(0, int(def["men"]) - cas)
 	def["morale"] = clampi(int(def["morale"]) - (10 + naval * 2), 0, 100)
 	tb["gunboat_used_this_turn"] = true
@@ -419,6 +643,49 @@ static func fire_gunboat_barrage(tb: Dictionary, target_id: String) -> bool:
 		tb["log"].push_front("Ironclad gunboats shelled %s (-%d men, morale shaken)." % [def["name"], cas])
 	check_victory(tb)
 	return true
+
+static func _resolve_nightfall(tb: Dictionary, new_day: int) -> void:
+	# Multi-day Nightfall Bivouac: morale rally, hasty breastworks, fresh Commander Orders, & Day-2 reinforcements!
+	tb["order_used_today"] = {"USA": false, "CSA": false}
+	tb["order_buffs"] = {"USA": "", "CSA": ""}
+	var dug_count := 0
+	for u in tb["units"]:
+		if u["routed"] or int(u["men"]) <= 0:
+			continue
+		var cmd: Variant = get_faction_commander(tb, u["faction"])
+		var m_rec := 18 if (cmd is Dictionary and cmd["id"] == "grant") else 12
+		u["morale"] = clampi(int(u["morale"]) + m_rec, 0, 100)
+		if u["branch"] == "infantry" and (u.get("formation", "line") == "entrenched" or (cmd is Dictionary and cmd["id"] == "je_johnston")):
+			u["breastworks"] = true
+			if cmd is Dictionary and cmd["id"] == "je_johnston":
+				u["formation"] = "entrenched"
+			dug_count += 1
+
+	var reinf_note := ""
+	if new_day == 2 and not tb["reinforcements_arrived"] and int(tb["battle"]["reinforcement_men"]) >= 500:
+		tb["reinforcements_arrived"] = true
+		var free_r := 3
+		for r in [1, 2, 5, 6]:
+			if get_unit_at(tb, 0, r) == null and tb["grid"][r][0]["terrain"] != "river":
+				free_r = r
+				break
+		var rm: int = int(tb["battle"]["reinforcement_men"])
+		tb["units"].append({
+			"id": "att_reinf_0", "name": "Day-2 Flanking Corps",
+			"faction": tb["battle"]["attacker_faction"], "branch": "infantry",
+			"men": rm, "max_men": rm, "cannons": 0, "morale": 86, "training": 72,
+			"formation": "column", "breastworks": false,
+			"col": 0, "row": free_r, "moved": false, "acted": false, "routed": false, "is_militia": false,
+		})
+		reinf_note = " Fresh Day-2 Flanking Corps (%s men) have reached the field!" % Sim.format_num(rm)
+
+	var summary := "Campfires dot the ridges around %s. Brigades rally (+12 Morale), %d regiments throw up hasty night breastworks, and Commander Orders are refreshed for Day %d.%s" % [tb["target_city"], dug_count, new_day, reinf_note]
+	tb["nightfall_banner"] = {
+		"day": new_day,
+		"title": "NIGHTFALL BIVOUAC — DAWN OF DAY %d" % new_day,
+		"body": summary,
+	}
+	tb["log"].push_front("NIGHTFALL -> DAY %d MORNING: %s" % [new_day, summary])
 
 static func check_victory(tb: Dictionary) -> void:
 	if tb["finished"]:
@@ -444,38 +711,33 @@ static func check_victory(tb: Dictionary) -> void:
 	if not def_alive or (obj_count > 0 and att_obj == obj_count):
 		tb["finished"] = true
 		tb["winner"] = tb["battle"]["attacker_faction"]
-		tb["log"].push_front("%s carries the field at %s!" % [GDData.get_faction_short(tb["winner"]), tb["target_city"]])
+		tb["log"].push_front("%s carries the field at %s on Day %d!" % [GDData.get_faction_short(tb["winner"]), tb["target_city"], int(tb["day"])])
 	elif not att_alive or int(tb["turn"]) > int(tb["max_turns"]):
 		tb["finished"] = true
 		tb["winner"] = tb["battle"]["defender_faction"]
-		tb["log"].push_front("%s holds %s as night falls!" % [GDData.get_faction_short(tb["winner"]), tb["target_city"]])
+		tb["log"].push_front("%s holds %s through three days of battle!" % [GDData.get_faction_short(tb["winner"]), tb["target_city"]])
 
 static func end_phase(tb: Dictionary) -> void:
 	if tb["finished"]:
 		return
-	var next_fac := "CSA" if tb["active_faction"] == "USA" else "USA"
+	var prev_fac: String = tb["active_faction"]
+	tb["order_buffs"][prev_fac] = ""
+	var next_fac := "CSA" if prev_fac == "USA" else "USA"
 	var completing_round: bool = next_fac == tb["battle"]["attacker_faction"]
 
 	if completing_round:
+		var prev_day: int = int(tb["day"])
 		tb["turn"] = int(tb["turn"]) + 1
-		if int(tb["turn"]) == 3 and not tb["reinforcements_arrived"] and int(tb["battle"]["reinforcement_men"]) >= 500:
-			tb["reinforcements_arrived"] = true
-			var free_r := 3
-			for r in [1, 2, 5, 6]:
-				if get_unit_at(tb, 0, r) == null and tb["grid"][r][0]["terrain"] != "river":
-					free_r = r
-					break
-			var rm: int = int(tb["battle"]["reinforcement_men"])
-			tb["units"].append({
-				"id": "att_reinf_0", "name": "Flank Relief Column",
-				"faction": tb["battle"]["attacker_faction"], "branch": "infantry",
-				"men": rm, "max_men": rm, "cannons": 0, "morale": 84, "training": 70,
-				"col": 0, "row": free_r, "moved": false, "acted": false, "routed": false, "is_militia": false,
-			})
-			tb["log"].push_front("Reinforcements (%s men) from adjoining districts march onto the field!" % Sim.format_num(rm))
+		var dp := get_day_and_phase(int(tb["turn"]))
+		tb["day"] = int(dp["day"])
+		tb["day_phase"] = dp["phase_name"]
+
 		check_victory(tb)
 		if tb["finished"]:
 			return
+
+		if int(tb["day"]) > prev_day and int(tb["day"]) <= int(tb["max_days"]):
+			_resolve_nightfall(tb, int(tb["day"]))
 
 	tb["active_faction"] = next_fac
 	tb["gunboat_used_this_turn"] = false
@@ -510,6 +772,13 @@ static func run_ai_turn(tb: Dictionary) -> void:
 			else:
 				enemies.append(u)
 
+	# AI triggers its Commander Cut-In Order mid-battle when brigades are engaged!
+	if not tb["order_used_today"].get(ai_fac, false) and int(tb["turn"]) >= 2 and ai_units.size() > 0:
+		for u in ai_units:
+			if not get_attackable_unit_ids(tb, u).is_empty():
+				activate_commander_order(tb, ai_fac)
+				break
+
 	var naval: int = int(tb["battle"]["naval_support_attacker"]) if ai_fac == tb["battle"]["attacker_faction"] else int(tb["battle"]["naval_support_defender"])
 	if naval > 0 and enemies.size() > 0 and not tb["gunboat_used_this_turn"]:
 		enemies.sort_custom(func(a, b): return int(a["men"]) > int(b["men"]))
@@ -537,7 +806,12 @@ static func run_ai_turn(tb: Dictionary) -> void:
 		var tile: Dictionary = tb["grid"][int(unit["row"])][int(unit["col"])]
 		var should_hold: bool = (ai_fac == tb["battle"]["defender_faction"] and (tile["objective"] or tile["terrain"] == "hill")) or (unit["branch"] == "artillery" and not targets.is_empty())
 
+		if should_hold and unit["branch"] == "infantry" and unit.get("formation", "line") != "entrenched":
+			set_unit_formation(tb, unit["id"], "entrenched")
+
 		if not should_hold and not unit["moved"]:
+			if unit.get("formation", "line") == "entrenched":
+				set_unit_formation(tb, unit["id"], "line")
 			var reach := get_reachable_hexes(tb, unit)
 			var best_pos := Vector2i(-1, -1)
 			var best_score := -9999.0
@@ -636,6 +910,7 @@ static func build_summary(tb: Dictionary) -> Dictionary:
 	var winner: String = tb["winner"] if tb["winner"] != "" else tb["battle"]["defender_faction"]
 	var captured: bool = winner == tb["battle"]["attacker_faction"]
 	var turns: int = mini(int(tb["turn"]), int(tb["max_turns"]))
+	var days: int = mini(int(tb["day"]), int(tb["max_days"]))
 
 	return {
 		"battle_id": tb["battle"]["id"],
@@ -650,6 +925,7 @@ static func build_summary(tb: Dictionary) -> Dictionary:
 		"attacker_casualties": att_cas,
 		"defender_casualties": def_cas,
 		"turns_fought": turns,
+		"days_fought": days,
 		"headline": ("%s CARRIED BY ASSAULT" % String(tb["target_city"]).to_upper()) if captured else ("ATTACK ON %s REPULSED" % String(tb["target_city"]).to_upper()),
-		"narrative": ("After %d phases of hard fighting in %s, %s brigades seized the earthworks. Losses: %s attacking, %s defending." % [turns, tb["target_name"], GDData.get_faction_short(winner), Sim.format_num(att_cas), Sim.format_num(def_cas)]) if captured else ("%s lines held firm at %s through %d phases of battle. Losses: %s attacking, %s defending." % [GDData.get_faction_short(winner), tb["target_city"], turns, Sim.format_num(att_cas), Sim.format_num(def_cas)]),
+		"narrative": ("After %d day(s) (%d phases) of hard fighting in %s, %s brigades seized the earthworks. Losses: %s attacking, %s defending." % [days, turns, tb["target_name"], GDData.get_faction_short(winner), Sim.format_num(att_cas), Sim.format_num(def_cas)]) if captured else ("%s lines held firm at %s across %d day(s) (%d phases). Losses: %s attacking, %s defending." % [GDData.get_faction_short(winner), tb["target_city"], days, turns, Sim.format_num(att_cas), Sim.format_num(def_cas)]),
 	}

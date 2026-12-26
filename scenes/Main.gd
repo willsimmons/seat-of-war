@@ -26,6 +26,7 @@ var toast_text: String = ""
 var toast_until_ms: int = 0
 
 var _battle_map_view: Control = null
+var _vignette_rect: ColorRect = null
 
 func _ready() -> void:
 	state = Sim.create_new_game("USA")
@@ -41,6 +42,26 @@ func _ready() -> void:
 	ui_layer = CanvasLayer.new()
 	add_child(ui_layer)
 
+	_vignette_rect = ColorRect.new()
+	_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform float vignette_strength : hint_range(0.0, 0.8) = 0.28;
+void fragment() {
+	vec2 uv = UV - vec2(0.5);
+	float dist = length(uv * vec2(1.18, 1.05));
+	float vig = smoothstep(0.38, 0.86, dist) * vignette_strength;
+	float grain = fract(sin(dot(FRAGCOORD.xy, vec2(12.9898, 78.233))) * 43758.5453) * 0.018;
+	COLOR = vec4(0.11, 0.07, 0.03, clamp(vig + grain, 0.0, 0.65));
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = sh
+	_vignette_rect.material = smat
+	ui_layer.add_child(_vignette_rect)
+
 	ui_root = Control.new()
 	ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -50,6 +71,9 @@ func _ready() -> void:
 	_rebuild_ui()
 
 func _process(_delta: float) -> void:
+	if _vignette_rect != null and _vignette_rect.material is ShaderMaterial:
+		var target_v := 0.44 if (not active_dispatch.is_empty() or on_title_screen) else 0.22
+		(_vignette_rect.material as ShaderMaterial).set_shader_parameter("vignette_strength", target_v)
 	if toast_text != "" and Time.get_ticks_msec() > toast_until_ms:
 		toast_text = ""
 		_rebuild_ui()
@@ -351,7 +375,7 @@ func _build_title_screen() -> void:
 			sb.pressed.connect(func(): _resume_campaign(slot_name))
 			save_row.add_child(sb)
 
-	var foot := _make_label("Godot 4 Native Edition · 100% Offline Procedural Engraved Cartography", 11, ThemeLib.COL_INK_MUTED)
+	var foot := _make_label("Godot 4 Native Edition · Library of Congress 1861 Cartography · 50 Districts · Multi-Day Battles", 11, ThemeLib.COL_INK_MUTED)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(foot)
 
@@ -453,18 +477,18 @@ func _build_strategic_hud() -> void:
 	main_vb.add_child(top_bar)
 
 	var thb := HBoxContainer.new()
-	thb.add_theme_constant_override("separation", 14)
+	thb.add_theme_constant_override("separation", 10)
 	top_bar.add_child(thb)
 
-	thb.add_child(_make_label("SEAT OF WAR", 17, ThemeLib.COL_BRASS_BRIGHT))
-	thb.add_child(_make_label("%s · %s" % [Sim.format_date(int(state["year"]), int(state["month"])), Sim.get_season(int(state["month"]))], 13, ThemeLib.COL_CREAM))
-	thb.add_child(_make_label("[%s]" % GDData.get_faction_short(pf).to_upper(), 12, Color(0.62, 0.80, 0.96) if pf == "USA" else Color(0.95, 0.66, 0.58)))
-	thb.add_child(_make_label("Treasury: $%sk" % Sim.format_num(int(f_state["treasury"])), 13, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label("SEAT OF WAR", 16, ThemeLib.COL_BRASS_BRIGHT))
+	thb.add_child(_make_label("%s · %s" % [Sim.format_date(int(state["year"]), int(state["month"])), Sim.get_season(int(state["month"]))], 12, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label("[%s]" % GDData.get_faction_short(pf).to_upper(), 11, Color(0.62, 0.80, 0.96) if pf == "USA" else Color(0.95, 0.66, 0.58)))
+	thb.add_child(_make_label("Treasury: $%sk" % Sim.format_num(int(f_state["treasury"])), 12, ThemeLib.COL_CREAM))
 	var app_col := Color(0.94, 0.52, 0.45) if int(f_state["approval"]) < 35 else ThemeLib.COL_CREAM
-	thb.add_child(_make_label("Congress: %d%%" % int(f_state["approval"]), 13, app_col))
+	thb.add_child(_make_label("Congress: %d%%" % int(f_state["approval"]), 12, app_col))
 	var dip_lbl := ("Blockade: %d%%" % int(state["factions"]["USA"]["blockade_strength"])) if pf == "USA" else ("Recognition: %d%%" % int(state["factions"]["CSA"]["foreign_recognition"]))
-	thb.add_child(_make_label(dip_lbl, 13, ThemeLib.COL_CREAM))
-	thb.add_child(_make_label("Districts: %d/22" % owned_c, 13, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label(dip_lbl, 12, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label("Districts: %d/%d" % [owned_c, state["districts"].size()], 12, ThemeLib.COL_CREAM))
 
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -493,8 +517,18 @@ func _build_strategic_hud() -> void:
 		)
 	thb.add_child(naval_opt)
 
+	var plate_btn := Button.new()
+	plate_btn.text = "Plate: LOC 1861" if map_node.use_archival_plate else "Plate: Vector"
+	ThemeLib.style_button(plate_btn, "dark")
+	plate_btn.pressed.connect(func():
+		var is_loc: bool = map_node.toggle_map_style()
+		audio_node.play_sound("telegraph")
+		_show_toast("Switched map plate to %s." % ("J.H. Colton 1861 LOC Engraving" if is_loc else "Copperplate Vector Survey"))
+	)
+	thb.add_child(plate_btn)
+
 	var tour_btn := Button.new()
-	tour_btn.text = "Map Survey"
+	tour_btn.text = "Survey"
 	ThemeLib.style_button(tour_btn, "dark")
 	tour_btn.pressed.connect(_start_ken_burns_tour)
 	thb.add_child(tour_btn)
@@ -847,6 +881,8 @@ func _fill_campaign_tab(body: VBoxContainer, d: Dictionary, is_friendly: bool, f
 			cv.add_child(_make_label("%s %s%s" % [c["rank"], c["name"], (" (ACTED)" if c["acted"] else "")], 13, ThemeLib.COL_INK))
 			cv.add_child(_make_label("%s · Fatigue %d%%" % [c["specialty"], int(c["fatigue"])], 11, ThemeLib.COL_INK_MUTED))
 			cv.add_child(_make_label("LDR %d  TAC %d  LOG %d  POL %d" % [int(c["leadership"]), int(c["tactics"]), int(c["logistics"]), int(c["politics"])], 11, ThemeLib.COL_INK))
+			if String(c.get("trait_name", "")) != "":
+				cv.add_child(_make_label("★ %s — %s" % [c["trait_name"], c.get("trait_desc", "")], 10, ThemeLib.COL_CONFED, true))
 
 			if is_friendly:
 				var ab := Button.new()
@@ -1003,14 +1039,24 @@ func _build_congress_modal() -> void:
 	var hdr := _make_label(c["quarter_label"], 22, ThemeLib.COL_INK)
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(hdr)
-	var spk := _make_label("Addressing the Floor: " + String(c["speaker"]), 13, ThemeLib.COL_INK_MUTED)
-	spk.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(spk)
-	var vote := _make_label("Approval: %d%%  ·  Vote: %s  ·  Appropriation: +$%dk  ·  New Treasury: $%dk" % [int(c["approval"]), ("CONFIDENCE" if c["confidence_passed"] else "CENSURE!"), int(c["granted_budget"]), treasury_after], 13, ThemeLib.COL_UNION if c["confidence_passed"] else ThemeLib.COL_CONFED)
-	vote.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(vote)
 
-	vb.add_child(_make_label(c["commentary"], 14, ThemeLib.COL_INK, true))
+	var pres_row := HBoxContainer.new()
+	pres_row.add_theme_constant_override("separation", 16)
+	vb.add_child(pres_row)
+
+	var pres_id := "lincoln" if state["player_faction"] == "USA" else "davis"
+	var pres_portrait: Control = PortraitScript.new({"id": pres_id}, Vector2(96, 128))
+	pres_row.add_child(pres_portrait)
+
+	var pres_vb := VBoxContainer.new()
+	pres_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pres_vb.add_theme_constant_override("separation", 6)
+	pres_row.add_child(pres_vb)
+
+	pres_vb.add_child(_make_label("Addressing the Floor: " + String(c["speaker"]), 13, ThemeLib.COL_INK_MUTED))
+	pres_vb.add_child(_make_label("Approval: %d%%  ·  Vote: %s  ·  Appropriation: +$%dk  ·  Treasury: $%dk" % [int(c["approval"]), ("CONFIDENCE" if c["confidence_passed"] else "CENSURE!"), int(c["granted_budget"]), treasury_after], 13, ThemeLib.COL_UNION if c["confidence_passed"] else ThemeLib.COL_CONFED, true))
+	pres_vb.add_child(_make_label(c["commentary"], 14, ThemeLib.COL_INK, true))
+
 	vb.add_child(_make_label("CHAMPION ONE CONGRESSIONAL WAR DIRECTIVE:", 11, ThemeLib.COL_INK_MUTED))
 
 	var row := HBoxContainer.new()
@@ -1060,7 +1106,7 @@ func _build_battle_choice_modal() -> void:
 	ui_root.add_child(center)
 
 	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(640, 0)
+	modal.custom_minimum_size = Vector2(680, 0)
 	modal.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(ThemeLib.COL_PARCHMENT, Color(0.22, 0.14, 0.08), 3, 24, 3))
 	center.add_child(modal)
 
@@ -1071,7 +1117,7 @@ func _build_battle_choice_modal() -> void:
 	var h := _make_label("BATTLE OF %s" % String(target["key_city"]).to_upper(), 24, ThemeLib.COL_CONFED)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(h)
-	var sub := _make_label("%s · Weather: %s · Earthworks Lvl %d" % [target["name"], b["weather"], int(b["fort_level"])], 13, ThemeLib.COL_INK_MUTED)
+	var sub := _make_label("%s · 3-Day Multi-Phase Engagement · Weather: %s · Earthworks Lvl %d" % [target["name"], b["weather"], int(b["fort_level"])], 13, ThemeLib.COL_INK_MUTED)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(sub)
 
@@ -1092,10 +1138,12 @@ func _build_battle_choice_modal() -> void:
 	ah.add_child(av)
 	av.add_child(_make_label("ATTACKING: " + GDData.get_faction_short(b["attacker_faction"]).to_upper(), 13, ThemeLib.COL_UNION if b["attacker_faction"] == "USA" else ThemeLib.COL_CONFED))
 	av.add_child(_make_label("Commander: " + (("%s %s" % [att_c["rank"], att_c["name"]]) if att_c is Dictionary else "Field Officers"), 12, ThemeLib.COL_INK, true))
+	if att_c is Dictionary and String(att_c.get("trait_name", "")) != "":
+		av.add_child(_make_label("★ %s" % att_c["trait_name"], 11, ThemeLib.COL_CONFED))
 	av.add_child(_make_label("From: " + String(from["name"]), 12, ThemeLib.COL_INK, true))
 	av.add_child(_make_label("Troops: %s (%d batteries)" % [Sim.format_num(Sim.get_total_men(b["attacker_forces"])), int(b["attacker_forces"]["cannons"])], 12, ThemeLib.COL_INK))
 	if int(b["reinforcement_men"]) > 0:
-		av.add_child(_make_label("Flank Relief (Turn 3): +%s men" % Sim.format_num(int(b["reinforcement_men"])), 12, ThemeLib.COL_INK_MUTED))
+		av.add_child(_make_label("Day-2 Flank Corps: +%s men" % Sim.format_num(int(b["reinforcement_men"])), 12, ThemeLib.COL_INK_MUTED))
 	if int(b["naval_support_attacker"]) > 0:
 		av.add_child(_make_label("Gunboat Support: %d ironclads" % int(b["naval_support_attacker"]), 12, ThemeLib.COL_INK_MUTED))
 	cols.add_child(att_p)
@@ -1113,6 +1161,8 @@ func _build_battle_choice_modal() -> void:
 	dh.add_child(dv)
 	dv.add_child(_make_label("DEFENDING: " + GDData.get_faction_short(b["defender_faction"]).to_upper(), 13, ThemeLib.COL_UNION if b["defender_faction"] == "USA" else ThemeLib.COL_CONFED))
 	dv.add_child(_make_label("Commander: " + (("%s %s" % [def_c["rank"], def_c["name"]]) if def_c is Dictionary else "Garrison Officers"), 12, ThemeLib.COL_INK, true))
+	if def_c is Dictionary and String(def_c.get("trait_name", "")) != "":
+		dv.add_child(_make_label("★ %s" % def_c["trait_name"], 11, ThemeLib.COL_CONFED))
 	dv.add_child(_make_label("Regulars: %s (%d batteries)" % [Sim.format_num(Sim.get_total_men(b["defender_forces"])), int(b["defender_forces"]["cannons"])], 12, ThemeLib.COL_INK))
 	dv.add_child(_make_label("State Militia: %s" % Sim.format_num(int(b["defender_militia"])), 12, ThemeLib.COL_INK))
 	cols.add_child(def_p)
@@ -1151,16 +1201,16 @@ func _build_tactical_screen() -> void:
 	root_vb.add_theme_constant_override("separation", 0)
 	ui_root.add_child(root_vb)
 
-	# Tactical Top Bar
+	# Tactical Top Bar (Multi-Day + Phase of Day)
 	var top := PanelContainer.new()
 	top.custom_minimum_size = Vector2(0, 52)
 	top.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(ThemeLib.COL_MAHOGANY, ThemeLib.COL_BRASS, 2, 8, 0))
 	root_vb.add_child(top)
 	var thb := HBoxContainer.new()
-	thb.add_theme_constant_override("separation", 14)
+	thb.add_theme_constant_override("separation", 12)
 	top.add_child(thb)
 	thb.add_child(_make_label("BATTLE OF %s" % String(tb["target_city"]).to_upper(), 16, ThemeLib.COL_BRASS_BRIGHT))
-	thb.add_child(_make_label("Phase %d / %d · %s" % [mini(int(tb["turn"]), int(tb["max_turns"])), int(tb["max_turns"]), tb["weather"]], 13, ThemeLib.COL_CREAM))
+	thb.add_child(_make_label("Day %d/%d · %s (%s)" % [mini(int(tb.get("day", 1)), int(tb.get("max_days", 3))), int(tb.get("max_days", 3)), String(tb.get("day_phase", "Morning")), tb["weather"]], 13, ThemeLib.COL_CREAM))
 	thb.add_child(_make_label("%s Turn" % GDData.get_faction_short(tb["active_faction"]), 13, Color(0.65, 0.82, 0.96) if tb["active_faction"] == "USA" else Color(0.95, 0.68, 0.60)))
 
 	var sp := Control.new()
@@ -1170,7 +1220,7 @@ func _build_tactical_screen() -> void:
 	var p_naval: int = int(tb["battle"]["naval_support_attacker"]) if tb["player_faction"] == tb["battle"]["attacker_faction"] else int(tb["battle"]["naval_support_defender"])
 	if p_naval > 0:
 		var gb := Button.new()
-		gb.text = "Cancel Gunboat Target" if gunboat_targeting else "Gunboat Barrage (%d)" % p_naval
+		gb.text = "Cancel Gunboat" if gunboat_targeting else "Gunboat Barrage (%d)" % p_naval
 		gb.disabled = tb["gunboat_used_this_turn"] or tb["finished"]
 		ThemeLib.style_button(gb, "union")
 		gb.pressed.connect(func():
@@ -1182,12 +1232,13 @@ func _build_tactical_screen() -> void:
 		thb.add_child(gb)
 
 	var end_p := Button.new()
-	end_p.text = "End Battle Phase ▶"
+	end_p.text = "End %s Phase ▶" % String(tb.get("day_phase", "Battle"))
 	end_p.disabled = tb["finished"]
 	ThemeLib.style_button(end_p, "brass")
 	end_p.pressed.connect(func():
 		audio_node.play_sound("snare")
 		gunboat_targeting = false
+		tb["active_cutin"] = null
 		Tac.end_phase(tb)
 		_rebuild_ui()
 	)
@@ -1215,7 +1266,7 @@ func _build_tactical_screen() -> void:
 	)
 	thb.add_child(auto_b)
 
-	# Tactical Body: Hex Canvas + Right Field Ledger
+	# Tactical Body: Real LOC Battlefield Canvas + Right Field Ledger
 	var hb := HBoxContainer.new()
 	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hb.add_theme_constant_override("separation", 0)
@@ -1231,48 +1282,85 @@ func _build_tactical_screen() -> void:
 	_battle_map_view = bview
 
 	var side := PanelContainer.new()
-	side.custom_minimum_size = Vector2(340, 0)
+	side.custom_minimum_size = Vector2(360, 0)
 	side.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(ThemeLib.COL_PARCHMENT, ThemeLib.COL_BRASS, 2, 12, 0))
 	hb.add_child(side)
 
 	var svb := VBoxContainer.new()
-	svb.add_theme_constant_override("separation", 8)
+	svb.add_theme_constant_override("separation", 7)
 	side.add_child(svb)
 
 	# Commanding Generals Duel Header
 	var att_cmd_t: Variant = tb.get("attacker_commander", null)
 	var def_cmd_t: Variant = tb.get("defender_commander", null)
 	if att_cmd_t is Dictionary or def_cmd_t is Dictionary:
-		svb.add_child(_make_label("FIELD COMMANDERS", 11, ThemeLib.COL_INK_MUTED))
+		svb.add_child(_make_label("FIELD COMMANDERS", 10, ThemeLib.COL_INK_MUTED))
 		var cmd_row := HBoxContainer.new()
-		cmd_row.add_theme_constant_override("separation", 8)
+		cmd_row.add_theme_constant_override("separation", 6)
 		svb.add_child(cmd_row)
 		for pair in [[att_cmd_t, tb["battle"]["attacker_faction"]], [def_cmd_t, tb["battle"]["defender_faction"]]]:
 			var c_obj: Variant = pair[0]
 			if c_obj is Dictionary:
 				var cp := PanelContainer.new()
 				cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				cp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), ThemeLib.COL_UNION if pair[1] == "USA" else ThemeLib.COL_CONFED, 1, 6, 2))
+				cp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), ThemeLib.COL_UNION if pair[1] == "USA" else ThemeLib.COL_CONFED, 1, 5, 2))
 				var ch := HBoxContainer.new()
 				ch.add_theme_constant_override("separation", 6)
 				cp.add_child(ch)
-				ch.add_child(PortraitScript.new(c_obj, Vector2(48, 64)))
+				ch.add_child(PortraitScript.new(c_obj, Vector2(46, 62)))
 				var cv := VBoxContainer.new()
 				cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				ch.add_child(cv)
 				cv.add_child(_make_label(c_obj["short_name"], 12, ThemeLib.COL_INK))
-				cv.add_child(_make_label("TAC %d" % int(c_obj["tactics"]), 10, ThemeLib.COL_INK_MUTED))
-				cv.add_child(_make_label("LDR %d" % int(c_obj["leadership"]), 10, ThemeLib.COL_INK_MUTED))
+				cv.add_child(_make_label("TAC %d · LDR %d" % [int(c_obj["tactics"]), int(c_obj["leadership"])], 10, ThemeLib.COL_INK_MUTED))
+				if String(c_obj.get("trait_name", "")) != "":
+					cv.add_child(_make_label("★ %s" % c_obj["trait_name"], 9, ThemeLib.COL_CONFED, true))
 				cmd_row.add_child(cp)
 
-	svb.add_child(_make_label("SELECTED REGIMENT", 11, ThemeLib.COL_INK_MUTED))
+	# Commander Cut-In Order Button (Once per Battle Day!)
+	var pf_t: String = tb["player_faction"]
+	var order_preview := Tac.get_commander_order_preview(tb, pf_t)
+	var order_used: bool = tb.get("order_used_today", {}).get(pf_t, false)
+	var order_btn := Button.new()
+	order_btn.text = ("★ Order Used Today (Resets Nightfall)" if order_used else "★ Commander Order: %s" % order_preview["title"])
+	order_btn.disabled = order_used or tb["finished"] or tb["active_faction"] != pf_t
+	ThemeLib.style_button(order_btn, "brass" if not order_used else "parchment")
+	order_btn.pressed.connect(func():
+		var r := Tac.activate_commander_order(tb, pf_t)
+		if r["ok"]:
+			audio_node.play_sound("bugle")
+		_rebuild_ui()
+	)
+	svb.add_child(order_btn)
+
+	svb.add_child(_make_label("SELECTED REGIMENT & FORMATION", 10, ThemeLib.COL_INK_MUTED))
 	var sel: Variant = Tac.find_unit(tb, tb.get("selected_unit_id", ""))
 	if sel is Dictionary and not sel["routed"]:
-		svb.add_child(_make_label("%s (%s)" % [sel["name"], sel["faction"]], 14, ThemeLib.COL_INK))
-		svb.add_child(_make_label("Branch: %s  ·  Men: %s  ·  Morale: %d%%" % [sel["branch"], Sim.format_num(int(sel["men"])), int(sel["morale"])], 12, ThemeLib.COL_INK))
-		svb.add_child(_make_label("Status: %s / %s" % [("Moved" if sel["moved"] else "Ready"), ("Fired" if sel["acted"] else "Loaded")], 12, ThemeLib.COL_INK_MUTED))
+		var form_name: String = Tac.FORMATION_LABEL.get(sel.get("formation", "line"), "Line")
+		svb.add_child(_make_label("%s (%s · %s)" % [sel["name"], sel["faction"], form_name], 13, ThemeLib.COL_INK))
+		svb.add_child(_make_label("Men: %s  ·  Morale: %d%%  ·  %s / %s" % [Sim.format_num(int(sel["men"])), int(sel["morale"]), ("Moved" if sel["moved"] else "Ready"), ("Fired" if sel["acted"] else "Loaded")], 11, ThemeLib.COL_INK_MUTED))
+
+		if sel["faction"] == pf_t and not tb["finished"]:
+			var f_row := HBoxContainer.new()
+			f_row.add_theme_constant_override("separation", 4)
+			svb.add_child(f_row)
+			for fpair in [["line", "Line"], ["column", "Column"], ["skirmish", "Skirmish"], ["entrenched", "Entrench"]]:
+				var fb := Button.new()
+				fb.text = fpair[1]
+				fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var is_cur: bool = sel.get("formation", "line") == fpair[0]
+				fb.disabled = sel["acted"] or (sel["branch"] == "artillery" and fpair[0] == "skirmish")
+				ThemeLib.style_button(fb, "brass" if is_cur else "parchment")
+				var fkey: String = fpair[0]
+				fb.pressed.connect(func():
+					var r := Tac.set_unit_formation(tb, sel["id"], fkey)
+					if r["ok"]:
+						audio_node.play_sound("snare")
+					_rebuild_ui()
+				)
+				f_row.add_child(fb)
 	else:
-		svb.add_child(_make_label("Click any friendly brigade to move (blue hexes) or engage enemies (red ring). Seize all ★ Town/Fort hexes or rout the foe!", 12, ThemeLib.COL_INK_MUTED, true))
+		svb.add_child(_make_label("Click a friendly brigade to move (blue) or fire (red). Column marches faster; Skirmish shields in woods; Entrench fortifies.", 11, ThemeLib.COL_INK_MUTED, true))
 
 	if tb["finished"]:
 		var win_btn := Button.new()
@@ -1280,22 +1368,119 @@ func _build_tactical_screen() -> void:
 		ThemeLib.style_button(win_btn, "brass")
 		win_btn.pressed.connect(func(): _finish_battle(Tac.build_summary(tb)))
 		svb.add_child(win_btn)
-	else:
-		svb.add_child(_make_label("Field Guide: Cavalry excels on open fields; Sharpshooters glide through woods; Artillery shells from hills (range 5); Flanking adds +25% firepower.", 11, ThemeLib.COL_INK_MUTED, true))
 
-	svb.add_child(_make_label("FIELD TELEGRAPH LOG", 11, ThemeLib.COL_INK_MUTED))
+	svb.add_child(_make_label("FIELD TELEGRAPH LOG", 10, ThemeLib.COL_INK_MUTED))
 	var lscroll := ScrollContainer.new()
 	lscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	svb.add_child(lscroll)
 	var lvb := VBoxContainer.new()
 	lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lvb.add_theme_constant_override("separation", 5)
+	lvb.add_theme_constant_override("separation", 4)
 	lscroll.add_child(lvb)
 	for i in range(mini(16, tb["log"].size())):
 		var lp := PanelContainer.new()
-		lp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), Color(0.75, 0.66, 0.50), 1, 6, 2))
-		lp.add_child(_make_label(tb["log"][i], 12, ThemeLib.COL_INK, true))
+		lp.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.98, 0.95, 0.87), Color(0.75, 0.66, 0.50), 1, 5, 2))
+		lp.add_child(_make_label(tb["log"][i], 11, ThemeLib.COL_INK, true))
 		lvb.add_child(lp)
+
+	# Valkyria Chronicles-style Sepia Commander Cut-In Banner Overlay
+	if tb.get("active_cutin", null) is Dictionary:
+		_build_commander_cutin_overlay(tb)
+	elif tb.get("nightfall_banner", null) is Dictionary:
+		_build_nightfall_overlay(tb)
+
+func _build_commander_cutin_overlay(tb: Dictionary) -> void:
+	var cutin: Dictionary = tb["active_cutin"]
+	var is_usa: bool = cutin["faction"] == "USA"
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.06, 0.04, 0.02, 0.52)
+	ui_root.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_root.add_child(center)
+
+	var banner := PanelContainer.new()
+	banner.custom_minimum_size = Vector2(740, 0)
+	var accent := ThemeLib.COL_UNION if is_usa else ThemeLib.COL_CONFED
+	banner.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.96, 0.91, 0.79, 0.98), accent, 4, 22, 3))
+	center.add_child(banner)
+
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 20)
+	banner.add_child(hb)
+
+	var cmd_dict: Variant = cutin.get("commander", null)
+	if cmd_dict is Dictionary:
+		hb.add_child(PortraitScript.new(cmd_dict, Vector2(126, 168)))
+
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	hb.add_child(vb)
+
+	vb.add_child(_make_label("FIELD COMMANDER CUT-IN ORDER · %s" % GDData.get_faction_short(cutin["faction"]).to_upper(), 11, accent))
+	vb.add_child(_make_label(String(cutin["title"]).to_upper(), 28, ThemeLib.COL_INK))
+	vb.add_child(_make_label("— %s" % cutin["commander_name"], 13, ThemeLib.COL_INK_MUTED))
+	vb.add_child(_make_label("\"%s\"" % cutin["quote"], 14, ThemeLib.COL_INK, true))
+
+	var eff_p := PanelContainer.new()
+	eff_p.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.86, 0.77, 0.58, 0.55), ThemeLib.COL_BRASS, 1, 8, 2))
+	eff_p.add_child(_make_label("Tactical Effect: " + String(cutin["effect"]), 13, ThemeLib.COL_INK, true))
+	vb.add_child(eff_p)
+
+	var brow := HBoxContainer.new()
+	brow.alignment = BoxContainer.ALIGNMENT_END
+	vb.add_child(brow)
+	var ok_b := Button.new()
+	ok_b.text = "Execute Order on the Field ▶"
+	ThemeLib.style_button(ok_b, "brass")
+	ok_b.pressed.connect(func():
+		tb["active_cutin"] = null
+		_rebuild_ui()
+	)
+	brow.add_child(ok_b)
+
+func _build_nightfall_overlay(tb: Dictionary) -> void:
+	var nf: Dictionary = tb["nightfall_banner"]
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.05, 0.03, 0.02, 0.70)
+	ui_root.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_root.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(600, 0)
+	card.add_theme_stylebox_override("panel", ThemeLib.make_panel_style(Color(0.14, 0.10, 0.07, 0.97), ThemeLib.COL_BRASS, 3, 24, 3))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+
+	var t := _make_label(nf["title"], 22, ThemeLib.COL_BRASS_BRIGHT)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var body_l := _make_label(nf["body"], 14, ThemeLib.COL_CREAM, true)
+	body_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(body_l)
+
+	var brow := HBoxContainer.new()
+	brow.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(brow)
+	var cont := Button.new()
+	cont.text = "Sound Reveille — Begin Day %d ▶" % int(nf["day"])
+	ThemeLib.style_button(cont, "brass")
+	cont.pressed.connect(func():
+		audio_node.play_sound("bugle")
+		tb["nightfall_banner"] = null
+		_rebuild_ui()
+	)
+	brow.add_child(cont)
 
 func _on_tactical_hex_clicked(col: int, row: int) -> void:
 	var tb := active_tactical
