@@ -974,6 +974,30 @@ static func apply_battle_result(state: Dictionary, result: Dictionary, queue_dis
 		target["forces"] = result["defender_survivors"].duplicate(true)
 		target["militia"] = int(round(float(target["militia"]) * 0.7))
 
+	# Award Battle Honors & Battlefield Experience (XP) to victorious commander
+	var city_short: String = String(target["key_city"]).split("&")[0].strip_edges()
+	var win_cid: String = ""
+	var lose_cid: String = ""
+	if battle is Dictionary:
+		win_cid = String(battle["attacker_commander_id"]) if result["captured_district"] else String(battle["defender_commander_id"])
+		lose_cid = String(battle["defender_commander_id"]) if result["captured_district"] else String(battle["attacker_commander_id"])
+	if win_cid != "" and state["commanders"].has(win_cid):
+		var wc: Dictionary = state["commanders"][win_cid]
+		wc["battles_won"] = int(wc.get("battles_won", 0)) + 1
+		wc["tactics"] = clampi(int(wc["tactics"]) + 2, 0, 99)
+		wc["leadership"] = clampi(int(wc["leadership"]) + 1, 0, 99)
+		var honor_tag := "Victor of %s" % city_short
+		var hlist: Array = wc.get("honors", [])
+		if not (honor_tag in hlist):
+			hlist.append(honor_tag)
+			wc["honors"] = hlist
+	if lose_cid != "" and state["commanders"].has(lose_cid):
+		var lc: Dictionary = state["commanders"][lose_cid]
+		var lose_cas: int = int(result["defender_casualties"]) if result["captured_district"] else int(result["attacker_casualties"])
+		if lose_cas >= 3500 and randf() < 0.35:
+			lc["wounded_turns"] = maxi(int(lc["wounded_turns"]), 2)
+			add_log(state, "military", "%s %s was wounded in action at %s and evacuated for 2 months of convalescence." % [lc["rank"], lc["name"], city_short], target["id"])
+
 	state["pending_battle"] = null
 	state["phase"] = "strategic"
 	refresh_intel(state)

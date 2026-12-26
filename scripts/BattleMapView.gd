@@ -197,6 +197,27 @@ func _draw() -> void:
 		draw_rect(cr_rect, Color(0.32, 0.22, 0.13, 0.65), false, 1.0)
 		draw_string(_font, Vector2(cr_rect.position.x + 8, cr_rect.position.y + 13), _plate_credit, HORIZONTAL_ALIGNMENT_LEFT, cr_w - 12, 10, Color(0.24, 0.16, 0.09))
 
+	# Bottom-left Topographical Hex Telemetry & Combat Odds Forecast
+	if hovered_hex.x >= 0 and hovered_hex.y >= 0 and hovered_hex.y < int(tb["rows"]) and hovered_hex.x < int(tb["cols"]):
+		var ht: Dictionary = tb["grid"][hovered_hex.y][hovered_hex.x]
+		var ter_name: String = String(ht["terrain"]).to_upper()
+		var def_p: int = int(round(float(Tac.TERRAIN_DEFENSE[ht["terrain"]]) * 100.0))
+		var mv_c: int = int(Tac.TERRAIN_MOVE_COST[ht["terrain"]])
+		var info := "%s (+%d%% Def · %s)" % [ter_name, def_p, ("Impassable" if mv_c >= 99 else "Move %d" % mv_c)]
+		var hu: Variant = Tac.get_unit_at(tb, hovered_hex.x, hovered_hex.y)
+		if hu is Dictionary:
+			var f_lbl: String = Tac.FORMATION_LABEL.get(hu.get("formation", "line"), "Line")
+			info += "  |  %s (%s · %d%% Morale)" % [hu["name"], f_lbl, int(hu["morale"])]
+			if sel_u is Dictionary and attackable.has(hu["id"]):
+				var prev := Tac.estimate_combat_preview(tb, sel_u["id"], hu["id"])
+				if not prev.is_empty():
+					info += "  ▶  EST: -%d foe%s%s" % [int(prev["est_cas"]), (" / -%d ret" % int(prev["est_ret"])) if int(prev["est_ret"]) > 0 else "", (" [FLANK!]" if prev["flanked"] else "")]
+		var tw := minf(size.x - 345.0, maxf(290.0, float(info.length()) * 5.6 + 20.0))
+		var t_rect := Rect2(20.0, size.y - 36.0, tw, 19.0)
+		draw_rect(t_rect, Color(0.13, 0.09, 0.05, 0.90), true)
+		draw_rect(t_rect, Color(0.78, 0.62, 0.28, 0.90), false, 1.0)
+		draw_string(_font_bold, Vector2(t_rect.position.x + 8, t_rect.position.y + 13), info, HORIZONTAL_ALIGNMENT_LEFT, tw - 12, 10, Color(0.97, 0.93, 0.83))
+
 func _draw_tile(tile: Dictionary, c: Vector2, r: float, is_reach: bool, is_hov: bool, has_plate: bool) -> void:
 	var poly := _hex_poly(c, r)
 	var a_field := 0.20 if has_plate else 1.0

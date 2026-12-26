@@ -409,6 +409,16 @@ static func apply_naval_outcome(state: Dictionary, nb: Dictionary) -> Dictionary
 	var headline := ""
 	var body := ""
 	if att_won:
+		var att_c: Variant = nb.get("attacker_commander", null)
+		if att_c is Dictionary and state["commanders"].has(att_c["id"]):
+			var wc: Dictionary = state["commanders"][att_c["id"]]
+			wc["battles_won"] = int(wc.get("battles_won", 0)) + 1
+			wc["tactics"] = clampi(int(wc["tactics"]) + 1, 0, 99)
+			var h_tag := "Victor off %s" % String(target_d["key_city"]).split("&")[0].strip_edges()
+			var hlist: Array = wc.get("honors", [])
+			if not (h_tag in hlist):
+				hlist.append(h_tag)
+				wc["honors"] = hlist
 		target_d["fort_level"] = maxi(0, int(target_d["fort_level"]) - 1)
 		target_d["supplies"] = maxi(0, int(target_d["supplies"]) - 140)
 		target_d["intel_level"] = 2

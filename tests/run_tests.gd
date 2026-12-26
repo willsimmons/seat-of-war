@@ -27,7 +27,7 @@ func _process(_delta: float) -> bool:
 	return true
 
 func _run_all() -> void:
-	print("=== Seat of War v0.2 — Godot 4 Automated Verification ===")
+	print("=== Seat of War v0.5 — Godot 4 Automated Verification ===")
 
 	# 1. Verify bundled Serif fonts & all 7 Library of Congress archival map plates load cleanly
 	var f_reg := ThemeHelper.get_serif_font(false)
@@ -291,6 +291,29 @@ func _run_all() -> void:
 		_assert(not m2.chronicle_active and m2.map_node.chronicle_owners_override.is_empty(), "Closing Chronicle restores live Strategic War Room")
 		root.remove_child(m2)
 		m2.free()
+
+	# 14. v0.5 Historical Army Banners, Battle Honors & XP, Hover Odds Estimator & 12-Month Stress Test
+	_assert(GDData.get_army_name("USA", "East") == "Army of the Potomac" and GDData.get_army_name("CSA", "East") == "Army of Northern Virginia", "Historical Civil War Army banners resolve by faction & theater")
+	var st_xp := Sim.create_new_game("USA", "1861_sumter")
+	var scott_tac_before: int = int(st_xp["commanders"]["scott"]["tactics"])
+	Sim.prepare_invasion(st_xp, "washington", "northern_va", 0.75)
+	var tb_xp := Tac.create_tactical_battle(st_xp, st_xp["pending_battle"])
+	var est_prev := Tac.estimate_combat_preview(tb_xp, tb_xp["units"][0]["id"], tb_xp["units"][tb_xp["units"].size() - 1]["id"])
+	_assert(est_prev.has("est_cas") and int(est_prev["est_cas"]) > 0, "Tactical hover combat odds preview calculates deterministic casualty estimate")
+	tb_xp["finished"] = true
+	tb_xp["winner"] = "USA"
+	Sim.apply_battle_result(st_xp, Tac.build_summary(tb_xp), false)
+	_assert(int(st_xp["commanders"]["scott"]["tactics"]) == scott_tac_before + 2 and st_xp["commanders"]["scott"]["honors"].size() == 1, "Victorious commander earns Battle Honor & +2 Tactics XP")
+
+	var stress := Sim.create_new_game("USA", "1862_antietam")
+	for _m in range(12):
+		if stress["phase"] == "congress":
+			Sim.resolve_congress_session(stress, "war_bonds")
+		elif stress["phase"] == "battle":
+			var r_s := Sim.auto_resolve_battle(stress, stress["pending_battle"])
+			Sim.apply_battle_result(stress, r_s, false)
+		Sim.advance_calendar_and_economy(stress)
+	_assert(int(stress["year"]) == 1863 and stress["chronicle"].size() >= 10, "12-month campaign simulation stress test advances smoothly into 1863 with full Chronicle history")
 
 	print("=== Summary: %d passed, %d failed ===" % [passed, failures])
 	quit(0 if failures == 0 else 1)

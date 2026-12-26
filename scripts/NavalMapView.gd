@@ -170,6 +170,20 @@ func _draw() -> void:
 		draw_rect(cr, Color(0.28, 0.20, 0.12, 0.65), false, 1.0)
 		draw_string(_font, Vector2(cr.position.x + 8, cr.position.y + 13), _plate_credit, HORIZONTAL_ALIGNMENT_LEFT, 280, 10, Color(0.22, 0.15, 0.09))
 
+	# Bottom-left Hydrographic Soundings & Ironclad Hover Telemetry
+	if hovered_hex.x >= 0 and hovered_hex.y >= 0 and hovered_hex.y < int(nb["rows"]) and hovered_hex.x < int(nb["cols"]):
+		var ht: Dictionary = nb["grid"][hovered_hex.y][hovered_hex.x]
+		var ter: String = ht["terrain"]
+		var label_t := "DEEP CHANNEL" if ter == "water" else ("SHALLOW SHOAL (2 MP)" if ter == "shoal" else ("TORPEDO MINEFIELD — DANGER!" if ter == "torpedo" else ("MASONRY FORT BATTERY" if ter == "fort_battery" else "RIVER BLUFF / SHORE")))
+		var hs: Variant = Naval.get_ship_at(nb, hovered_hex.x, hovered_hex.y)
+		if hs is Dictionary:
+			label_t += "  |  %s · Hull %d/%d · Armor %d" % [hs["name"], int(hs["hp"]), int(hs["max_hp"]), int(hs["armor"])]
+		var tw := minf(size.x - 345.0, maxf(260.0, float(label_t.length()) * 5.8 + 20.0))
+		var t_rect := Rect2(20.0, size.y - 36.0, tw, 19.0)
+		draw_rect(t_rect, Color(0.11, 0.09, 0.06, 0.90), true)
+		draw_rect(t_rect, Color(0.78, 0.62, 0.28, 0.90), false, 1.0)
+		draw_string(_font_bold, Vector2(t_rect.position.x + 8, t_rect.position.y + 13), label_t, HORIZONTAL_ALIGNMENT_LEFT, tw - 12, 10, Color(0.97, 0.93, 0.83))
+
 func _draw_water_tile(tile: Dictionary, c: Vector2, r: float, is_r: bool, is_h: bool) -> void:
 	var poly := _hex_poly(c, r)
 	var ter: String = tile["terrain"]

@@ -19,6 +19,28 @@ static func get_faction_name(f: String) -> String:
 static func get_faction_short(f: String) -> String:
 	return "Union" if f == "USA" else "Confederacy"
 
+static func get_army_name(faction: String, theater: String) -> String:
+	if faction == "USA":
+		if theater == "East":
+			return "Army of the Potomac"
+		if theater == "West":
+			return "Army of the Cumberland"
+		if theater == "Mississippi":
+			return "Army of the Tennessee"
+		if theater == "Border":
+			return "Army of the Ohio"
+		return "Department of the South"
+	else:
+		if theater == "East":
+			return "Army of Northern Virginia"
+		if theater == "West":
+			return "Army of Tennessee"
+		if theater == "Mississippi":
+			return "Army of the Mississippi"
+		if theater == "Border":
+			return "Army of Kentucky"
+		return "Dept. of South Carolina & Georgia"
+
 ## Vector fallback landmass polygon matched to Colton's 1861 projection (1600x1110)
 static func get_us_landmass() -> PackedVector2Array:
 	return PackedVector2Array([
@@ -338,6 +360,7 @@ static func _cmd(
 		"leadership": ldr, "tactics": tac, "logistics": log_s, "politics": pol,
 		"specialty": spec, "district_id": district_id,
 		"trait_name": trait_name, "trait_desc": trait_desc,
+		"honors": [], "battles_won": 0,
 		"autonomous": false, "acted": false, "fatigue": 0, "wounded_turns": 0,
 		"bio": bio, "portrait_seed": seed,
 	}

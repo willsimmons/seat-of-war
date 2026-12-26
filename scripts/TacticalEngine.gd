@@ -479,6 +479,40 @@ static func move_unit(tb: Dictionary, unit_id: String, col: int, row: int) -> bo
 		check_victory(tb)
 	return true
 
+static func estimate_combat_preview(tb: Dictionary, att_id: String, def_id: String) -> Dictionary:
+	var att: Variant = find_unit(tb, att_id)
+	var def: Variant = find_unit(tb, def_id)
+	if not (att is Dictionary) or not (def is Dictionary) or att["routed"] or def["routed"]:
+		return {}
+	var dist := hex_distance(int(att["col"]), int(att["row"]), int(def["col"]), int(def["row"]))
+	var att_tile: Dictionary = tb["grid"][int(att["row"])][int(att["col"])]
+	var def_tile: Dictionary = tb["grid"][int(def["row"])][int(def["col"])]
+	var flanked := false
+	for ally in tb["units"]:
+		if ally["id"] != att["id"] and ally["faction"] == att["faction"] and not ally["routed"]:
+			if hex_distance(int(ally["col"]), int(ally["row"]), int(def["col"]), int(def["row"])) == 1:
+				flanked = true
+				break
+	var def_pct := int(round((float(TERRAIN_DEFENSE[def_tile["terrain"]]) + (0.35 if def.get("formation", "line") == "entrenched" else (0.22 if def.get("formation", "line") == "skirmish" and def_tile["terrain"] in ["woods", "hill"] else 0.0))) * 100.0))
+	var b_mod := 1.0
+	if att["branch"] == "cavalry" and def_tile["terrain"] == "field":
+		b_mod = 1.32
+	elif att["branch"] == "artillery":
+		b_mod = 0.95 + minf(1.0, float(att["cannons"]) * 0.14)
+	if att_tile["terrain"] == "hill":
+		b_mod *= 1.15
+	var raw := maxf(350.0, float(att["men"])) * (0.18 + float(att["training"]) / 100.0 * 0.14) * (0.72 + float(att["morale"]) / 100.0 * 0.35) * b_mod * (1.25 if flanked else 1.0)
+	var est_cas: int = maxi(80, int(round(raw / maxf(0.75, 1.0 + float(def_pct) / 100.0))))
+	var est_ret: int = 0
+	if dist == 1 and att["branch"] != "artillery":
+		est_ret = maxi(40, int(round(float(def["men"]) * (0.11 + float(def["training"]) / 100.0 * 0.08) * (1.0 + float(TERRAIN_DEFENSE[def_tile["terrain"]]) * 0.5))))
+	return {
+		"est_cas": est_cas,
+		"est_ret": est_ret,
+		"flanked": flanked,
+		"def_pct": def_pct,
+	}
+
 static func attack_unit(tb: Dictionary, att_id: String, def_id: String) -> bool:
 	var att: Variant = find_unit(tb, att_id)
 	var def: Variant = find_unit(tb, def_id)

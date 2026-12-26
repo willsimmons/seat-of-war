@@ -117,6 +117,67 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_rebuild_ui()
 		elif (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and not active_dispatch.is_empty():
 			_dismiss_dispatch()
+		elif not active_tactical.is_empty() and not active_tactical["finished"] and active_tactical.get("active_cutin", null) == null and active_tactical.get("nightfall_banner", null) == null:
+			var tb := active_tactical
+			if tb["active_faction"] == tb["player_faction"]:
+				var sel_id: String = tb.get("selected_unit_id", "")
+				if event.keycode == KEY_1 and sel_id != "":
+					Tac.set_unit_formation(tb, sel_id, "line")
+					audio_node.play_sound("snare")
+					_rebuild_ui()
+				elif event.keycode == KEY_2 and sel_id != "":
+					Tac.set_unit_formation(tb, sel_id, "column")
+					audio_node.play_sound("snare")
+					_rebuild_ui()
+				elif event.keycode == KEY_3 and sel_id != "":
+					Tac.set_unit_formation(tb, sel_id, "skirmish")
+					audio_node.play_sound("snare")
+					_rebuild_ui()
+				elif event.keycode == KEY_4 and sel_id != "":
+					Tac.set_unit_formation(tb, sel_id, "entrenched")
+					audio_node.play_sound("snare")
+					_rebuild_ui()
+				elif event.keycode == KEY_O:
+					var ro := Tac.activate_commander_order(tb, tb["player_faction"])
+					if ro["ok"]:
+						audio_node.play_sound("bugle")
+						_rebuild_ui()
+				elif event.keycode == KEY_TAB:
+					var mine: Array = []
+					for u in tb["units"]:
+						if u["faction"] == tb["player_faction"] and not u["routed"]:
+							mine.append(u["id"])
+					if mine.size() > 0:
+						var cur_i := mine.find(sel_id)
+						tb["selected_unit_id"] = mine[(cur_i + 1) % mine.size()]
+						audio_node.play_sound("telegraph")
+						_rebuild_ui()
+				elif event.keycode == KEY_SPACE:
+					audio_node.play_sound("snare")
+					gunboat_targeting = false
+					Tac.end_phase(tb)
+					_rebuild_ui()
+		elif not active_naval.is_empty() and not active_naval["finished"] and active_naval.get("active_cutin", null) == null:
+			var nb := active_naval
+			if nb["active_faction"] == nb["player_faction"]:
+				if event.keycode == KEY_R:
+					ram_mode = not ram_mode
+					_rebuild_ui()
+				elif event.keycode == KEY_O:
+					var rn := Naval.activate_naval_order(nb, nb["player_faction"])
+					if rn["ok"]:
+						audio_node.play_sound("steam_whistle")
+						_rebuild_ui()
+				elif event.keycode == KEY_TAB:
+					var my_s: Array = []
+					for s in nb["ships"]:
+						if s["faction"] == nb["player_faction"] and not s["sunk"] and not s["is_fort"]:
+							my_s.append(s["id"])
+					if my_s.size() > 0:
+						var ci := my_s.find(nb.get("selected_ship_id", ""))
+						nb["selected_ship_id"] = my_s[(ci + 1) % my_s.size()]
+						audio_node.play_sound("telegraph")
+						_rebuild_ui()
 
 func _show_toast(msg: String) -> void:
 	toast_text = msg
@@ -701,20 +762,20 @@ func _build_strategic_hud() -> void:
 	map_overlay.add_child(legend)
 	legend.add_child(_make_label("■ Union   ■ CSA   ★ Capital   ◆ Depot   ! Cut Off   ━╋━ Rail", 11, ThemeLib.COL_INK))
 
-	# Bottom-left Zoom Controls
+	# Bottom-left Zoom & Quick-Jump Theater Bookmarks
 	var zoom_row := HBoxContainer.new()
 	zoom_row.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	zoom_row.offset_left = 12
 	zoom_row.offset_bottom = -12
 	zoom_row.offset_top = -46
-	zoom_row.offset_right = 240
+	zoom_row.offset_right = 560
 	zoom_row.add_theme_constant_override("separation", 6)
 	map_overlay.add_child(zoom_row)
 
 	for pair in [["+", 1.2], ["-", 0.84]]:
 		var zb := Button.new()
 		zb.text = pair[0]
-		zb.custom_minimum_size = Vector2(34, 30)
+		zb.custom_minimum_size = Vector2(32, 30)
 		ThemeLib.style_button(zb, "dark")
 		var fac: float = pair[1]
 		zb.pressed.connect(func(): map_node.zoom_by(fac))
@@ -724,6 +785,18 @@ func _build_strategic_hud() -> void:
 	ThemeLib.style_button(reset_b, "dark")
 	reset_b.pressed.connect(func(): map_node.reset_view())
 	zoom_row.add_child(reset_b)
+
+	for tjump in [["East", "northern_va", 1.18], ["West", "nashville", 1.15], ["Miss.", "vicksburg", 1.12], ["Coast", "charleston", 1.18]]:
+		var jb := Button.new()
+		jb.text = tjump[0]
+		ThemeLib.style_button(jb, "dark")
+		var j_did: String = tjump[1]
+		var j_z: float = tjump[2]
+		jb.pressed.connect(func():
+			audio_node.play_sound("telegraph")
+			map_node.focus_district(j_did, j_z)
+		)
+		zoom_row.add_child(jb)
 
 	# Bottom-center Action Mode Banner (zero overlap with top-left legend!)
 	if action_mode != "none":
@@ -795,7 +868,8 @@ func _build_war_ledger(parent: Control, d: Dictionary) -> void:
 
 	var in_sup: bool = d.get("in_supply", true)
 	var depot_tag := " · ◆ DEPOT" if d.get("is_depot", false) else ""
-	var sub_txt := "%s · %s Theater%s%s%s" % [d["key_city"], d["theater"], (" · ★ CAPITAL" if d["is_capital"] else depot_tag), (" · X RAIL CUT" if d["rail_damaged"] else ""), ("" if in_sup else " · ! CUT OFF")]
+	var army_nm := GDData.get_army_name(d["owner"], d["theater"])
+	var sub_txt := "%s · %s%s%s%s" % [d["key_city"], army_nm, (" · ★ CAPITAL" if d["is_capital"] else depot_tag), (" · X RAIL CUT" if d["rail_damaged"] else ""), ("" if in_sup else " · ! CUT OFF")]
 	vb.add_child(_make_label(sub_txt, 12, ThemeLib.COL_CONFED if not in_sup else ThemeLib.COL_INK_MUTED))
 
 	# Metrics Grid
@@ -1027,6 +1101,9 @@ func _fill_campaign_tab(body: VBoxContainer, d: Dictionary, is_friendly: bool, f
 			cv.add_child(_make_label("LDR %d  TAC %d  LOG %d  POL %d" % [int(c["leadership"]), int(c["tactics"]), int(c["logistics"]), int(c["politics"])], 11, ThemeLib.COL_INK))
 			if String(c.get("trait_name", "")) != "":
 				cv.add_child(_make_label("★ %s — %s" % [c["trait_name"], c.get("trait_desc", "")], 10, ThemeLib.COL_CONFED, true))
+			var honors_c: Array = c.get("honors", [])
+			if honors_c.size() > 0:
+				cv.add_child(_make_label("Honors: " + ", ".join(honors_c), 10, ThemeLib.COL_UNION, true))
 
 			if is_friendly:
 				var ab := Button.new()
@@ -1173,12 +1250,15 @@ func _fill_generals_tab(body: VBoxContainer, sel_d: Dictionary) -> void:
 		cv.add_theme_constant_override("separation", 2)
 		ch.add_child(cv)
 
-		var status_s := " (ACTED)" if c["acted"] else (" [AI]" if c["autonomous"] else "")
+		var status_s := (" [WOUNDED %dm]" % int(c["wounded_turns"])) if int(c["wounded_turns"]) > 0 else (" (ACTED)" if c["acted"] else (" [AI]" if c["autonomous"] else ""))
 		cv.add_child(_make_label("%s %s%s" % [c["rank"], c["name"], status_s], 12, ThemeLib.COL_INK))
 		cv.add_child(_make_label("HQ: %s · %s" % [loc_d["key_city"], c["specialty"]], 11, ThemeLib.COL_INK_MUTED))
 		cv.add_child(_make_label("LDR %d  TAC %d  LOG %d  POL %d" % [int(c["leadership"]), int(c["tactics"]), int(c["logistics"]), int(c["politics"])], 10, ThemeLib.COL_INK))
 		if String(c.get("trait_name", "")) != "":
 			cv.add_child(_make_label("★ %s" % c["trait_name"], 10, ThemeLib.COL_CONFED))
+		var g_honors: Array = c.get("honors", [])
+		if g_honors.size() > 0:
+			cv.add_child(_make_label("Honors (%d): %s" % [int(c.get("battles_won", g_honors.size())), ", ".join(g_honors)], 10, ThemeLib.COL_UNION, true))
 
 		var act_row := HBoxContainer.new()
 		act_row.add_theme_constant_override("separation", 4)
